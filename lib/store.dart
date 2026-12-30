@@ -1,0 +1,104 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:photo_manager/photo_manager.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+late SharedPreferences prefs;
+const files = MethodChannel('galeri/files');
+final favorites = ValueNotifier<Set<String>>({});
+final changed = ValueNotifier(0);
+final reload = ValueNotifier(0);
+final gone = <String>{};
+Set<String> hidden = {};
+Map<String, Set<String>> albums = {};
+List<Map<String, dynamic>> trash = [];
+/// Non-null when another app asked us to pick: 'image', 'video' or '*'.
+String? picking;
+
+Future<void> initStore() async {
+  prefs = await SharedPreferences.getInstance();
+  favorites.value = (prefs.getStringList('fav') ?? []).toSet();
+  hidden = (prefs.getStringList('hidden') ?? []).toSet();
+  albums = (jsonDecode(prefs.getString('albums') ?? '{}') as Map<String, dynamic>)
+      .map((k, v) => MapEntry(k, (v as List).cast<String>().toSet()));
+  trash = (jsonDecode(prefs.getString('trash') ?? '[]') as List).cast<Map<String, dynamic>>();
+  if (await files.invokeMethod<bool>('allowed') ?? false) {
+    for (final e in trash.where((e) => daysLeft(e) <= 0).toList()) {
+      await purge(e);
+    }
+  }
+}
+
+Future<void> save() async {
+  await prefs.setStringList('fav', favorites.value.toList());
+  await prefs.setStringList('hidden', hidden.toList());
+  await prefs.setString('albums', jsonEncode(albums.map((k, v) => MapEntry(k, v.toList()))));
+  await prefs.setString('trash', jsonEncode(trash));
+  changed.value++;
+}
+
+int daysLeft(Map<String, dynamic> e) =>
+    30 - DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(e['t'] as int)).inDays;
+
+Future<void> moveToTrash(AssetEntity a) async {
+  final from = await files.invokeMethod<String>('path', a.id);
+  if (from == null) throw Exception('File tidak ditemukan');
+  final dir = '${await files.invokeMethod<String>('root')}/.Sampah';
+  await Directory(dir).create(recursive: true);
+  await File('$dir/.nomedia').create();
+  final now = DateTime.now().millisecondsSinceEpoch;
+  final entry = <String, dynamic>{
+    'p': '$dir/${now}_${from.split('/').last}',
+    'o': from,
+    't': now,
+    'video': a.type == AssetType.video,
+    'fav': favorites.value.contains(a.id),
+    'hidden': hidden.contains(a.id),
+    'albums': [for (final m in albums.entries) if (m.value.contains(a.id)) m.key],
+  };
+  // Journal first, so a crash mid-move cannot orphan the file.
+  trash.add(entry);
+  await save();
+  try {
+    await files.invokeMethod('move', {'from': from, 'to': entry['p']});
+  } catch (_) {
+    trash.remove(entry);
+    await save();
+    rethrow;
+  }
+  gone.add(a.id);
+  favorites.value = {...favorites.value}..remove(a.id);
+  hidden.remove(a.id);
+  for (final s in albums.values) {
+    s.remove(a.id);
+  }
+  await save();
+}
+
+Future<void> restore(Map<String, dynamic> e) async {
+  var to = e['o'] as String;
+  if (await File(to).exists()) {
+    final slash = to.lastIndexOf('/');
+    to = '${to.substring(0, slash)}/pulih_${DateTime.now().millisecondsSinceEpoch}_${to.substring(slash + 1)}';
+  }
+  final id = await files.invokeMethod<String>('move', {'from': e['p'], 'to': to});
+  trash.remove(e);
+  if (id != null) {
+    if (e['fav'] == true) favorites.value = {...favorites.value, id};
+    if (e['hidden'] == true) hidden.add(id);
+    for (final name in (e['albums'] as List)) {
+      albums[name]?.add(id);
+    }
+  }
+  await save();
+  reload.value++;
+}
+
+Future<void> purge(Map<String, dynamic> e) async {
+  final f = File(e['p'] as String);
+  if (await f.exists()) await f.delete();
+  trash.remove(e);
+  await save();
+}
