@@ -2,6 +2,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'edit_model.dart';
 import 'loading.dart';
@@ -21,6 +22,9 @@ class _EditPageState extends State<EditPage> {
   final history = <Edit>[];
   bool saving = false;
   int? corner;
+  final future = <Edit>[];
+  int mode = 0, tool = 1; // mode: 0 adjust, 1 filter, 2 crop
+  final toolScroll = ScrollController(initialScrollOffset: 82);
 
   @override
   void initState() {
@@ -45,10 +49,28 @@ class _EditPageState extends State<EditPage> {
   @override
   void dispose() {
     image?.dispose();
+    toolScroll.dispose();
     super.dispose();
   }
 
-  void remember() => history.add(e);
+  void remember() {
+    history.add(e);
+    future.clear();
+  }
+
+  void undo() => setState(() {
+        future.add(e);
+        e = history.removeLast();
+      });
+  void redo() => setState(() {
+        history.add(e);
+        e = future.removeLast();
+      });
+
+  Future<void> cancel() async {
+    if (history.isNotEmpty && await choose(context, 'Buang perubahan?', {'Buang': true}) != true) return;
+    if (mounted) Navigator.pop(context);
+  }
   void change(Edit next) => setState(() {
         remember();
         e = next;
@@ -113,92 +135,300 @@ class _EditPageState extends State<EditPage> {
     setState(() => e = e.copy(crop: c));
   }
 
+  static const yellow = Color(0xFFFFB800);
+
+  Widget picture(ui.Image img) => ColorFiltered(
+        colorFilter: ColorFilter.matrix(e.matrix),
+        child: Transform.flip(
+          flipX: e.flip,
+          child: RotatedBox(quarterTurns: e.turns, child: RawImage(image: img, fit: BoxFit.fill)),
+        ),
+      );
+
+  // Crop mode shows the whole photo with the frame; other modes show only the cropped part.
   Widget preview(ui.Image img) {
-    final ratio = e.turns.isOdd ? img.height / img.width : img.width / img.height;
+    final full = e.turns.isOdd ? img.height / img.width : img.width / img.height;
+    final cropping = mode == 2;
     return Center(
       child: AspectRatio(
-        aspectRatio: ratio,
+        aspectRatio: cropping ? full : full * e.crop.width / e.crop.height,
         child: LayoutBuilder(builder: (context, box) {
           Offset norm(Offset p) => Offset(p.dx / box.maxWidth, p.dy / box.maxHeight);
-          return GestureDetector(
-            onPanStart: (d) => dragStart(norm(d.localPosition)),
-            onPanUpdate: (d) => drag(norm(d.delta)),
-            child: CustomPaint(
-              foregroundPainter: CropPainter(e.crop),
-              child: ColorFiltered(
-                colorFilter: ColorFilter.matrix(e.matrix),
-                child: Transform.flip(
-                  flipX: e.flip,
-                  child: RotatedBox(quarterTurns: e.turns, child: RawImage(image: img, fit: BoxFit.fill)),
-                ),
-              ),
-            ),
+          if (cropping) {
+            return GestureDetector(
+              onPanStart: (d) => dragStart(norm(d.localPosition)),
+              onPanUpdate: (d) => drag(norm(d.delta)),
+              child: CustomPaint(foregroundPainter: CropPainter(e.crop), child: picture(img)),
+            );
+          }
+          final w = box.maxWidth / e.crop.width, h = box.maxHeight / e.crop.height;
+          return ClipRect(
+            child: Stack(children: [
+              Positioned(left: -e.crop.left * w, top: -e.crop.top * h, width: w, height: h, child: picture(img)),
+            ]),
           );
         }),
       ),
     );
   }
 
-  Widget button(IconData icon, VoidCallback? onTap) =>
-      CupertinoButton(onPressed: onTap, child: Icon(icon, size: 28));
+  Widget button(IconData icon, VoidCallback? onTap, [Color color = CupertinoColors.black]) => CupertinoButton(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        onPressed: onTap,
+        child: Icon(icon, size: 26, color: onTap == null ? CupertinoColors.systemGrey : color),
+      );
 
-  Widget slider(String label, double value, double min, double max, Edit Function(double) set) => Row(children: [
-        SizedBox(width: 90, child: Text(label, style: const TextStyle(fontSize: 14))),
-        Expanded(
-          child: CupertinoSlider(
-              value: value,
-              min: min,
-              max: max,
-              onChangeStart: (_) => remember(),
-              onChanged: (v) => setState(() => e = set(v))),
+  static const tools = [
+    ('Otomatis', CupertinoIcons.wand_stars),
+    ('Eksposur', CupertinoIcons.plus_slash_minus),
+    ('Kecerahan', CupertinoIcons.sun_max),
+    ('Kontras', CupertinoIcons.circle_lefthalf_fill),
+    ('Saturasi', CupertinoIcons.drop),
+    ('Kehangatan', CupertinoIcons.thermometer),
+    ('Tint', CupertinoIcons.eyedropper),
+  ];
+
+  /// -1..1 position of an adjustment (tool 0 is Auto and has none).
+  double value(int t) => [0.0, e.x, e.b / .3, (e.c - 1) / .5, e.s - 1, e.w, e.n][t];
+  Edit withValue(double v) => [
+        e,
+        e.copy(x: v),
+        e.copy(b: v * .3),
+        e.copy(c: 1 + v * .5),
+        e.copy(s: 1 + v),
+        e.copy(w: v),
+        e.copy(n: v),
+      ][tool];
+
+  /// Exposure from the average brightness of a tiny copy, plus a mild lift.
+  Future<void> auto() async {
+    final img = image!;
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawImageRect(img, Offset.zero & Size(img.width.toDouble(), img.height.toDouble()),
+        const Rect.fromLTWH(0, 0, 32, 32), Paint());
+    final small = await recorder.endRecording().toImage(32, 32);
+    final d = (await small.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+    small.dispose();
+    var sum = 0.0;
+    for (var i = 0; i < d.lengthInBytes; i += 4) {
+      sum += .2126 * d.getUint8(i) + .7152 * d.getUint8(i + 1) + .0722 * d.getUint8(i + 2);
+    }
+    final mean = sum / 1024 / 255;
+    if (mounted) change(e.copy(x: ((.5 - mean) * 1.2).clamp(-.4, .4), c: 1.08, s: 1.12));
+  }
+
+  void pick(int t) {
+    if (t == 0) {
+      auto();
+      return;
+    }
+    setState(() => tool = t);
+    toolScroll.animateTo(t * 82.0, duration: const Duration(milliseconds: 250), curve: Curves.easeOutCubic);
+  }
+
+  Widget adjust() => Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        SizedBox(
+          height: 68,
+          child: ListView.builder(
+            controller: toolScroll,
+            scrollDirection: Axis.horizontal,
+            padding: EdgeInsets.symmetric(horizontal: (MediaQuery.sizeOf(context).width - 82) / 2),
+            itemExtent: 82,
+            itemCount: tools.length,
+            itemBuilder: (_, t) => GestureDetector(
+              onTap: () => pick(t),
+              child: Center(
+                child: Container(
+                  width: 62,
+                  height: 62,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: t == 0 ? const Color(0xFFCCCCCC) : null,
+                    border: t == 0
+                        ? null
+                        : Border.all(
+                            color: value(t).abs() >= .01
+                                ? yellow
+                                : (t == tool ? CupertinoColors.black : const Color(0xFFB3B3B3)),
+                            width: 2),
+                  ),
+                  child: value(t).abs() < .01
+                      ? Icon(tools[t].$2, size: 26, color: CupertinoColors.black)
+                      : Text('${(value(t) * 100).round()}',
+                          style: const TextStyle(fontSize: 17, color: CupertinoColors.black)),
+                ),
+              ),
+            ),
+          ),
         ),
+        const SizedBox(height: 14),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (_) => remember(),
+          onHorizontalDragUpdate: (d) =>
+              setState(() => e = withValue((value(tool) - d.delta.dx / 180).clamp(-1.0, 1.0))),
+          child: CustomPaint(size: const Size(double.infinity, 40), painter: RulerPainter(value(tool))),
+        ),
+      ]);
+
+  Widget filters(ui.Image img) => Center(
+        child: SizedBox(
+          height: 90,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              for (final (i, name) in ['Asli', 'Mono', 'Hangat', 'Dingin', 'Pudar'].indexed)
+                GestureDetector(
+                  onTap: () => change(e.copy(filter: i)),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    child: Column(children: [
+                      Container(
+                        width: 64,
+                        height: 64,
+                        decoration: BoxDecoration(
+                            border: Border.all(color: i == e.filter ? yellow : const Color(0x00000000), width: 2)),
+                        child: ColorFiltered(
+                          colorFilter: ColorFilter.matrix(Edit(filter: i).matrix),
+                          child: RawImage(image: img, fit: BoxFit.cover),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(name,
+                          style: TextStyle(fontSize: 12, color: i == e.filter ? yellow : CupertinoColors.black)),
+                    ]),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+
+  Widget crop() => Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        button(CupertinoIcons.arrow_right_arrow_left,
+            () => change(e.copy(flip: !e.flip, crop: const Edit().crop))),
+        const SizedBox(width: 32),
+        button(CupertinoIcons.rotate_right,
+            () => change(e.copy(turns: (e.turns + (e.flip ? 3 : 1)) % 4, crop: const Edit().crop))),
       ]);
 
   @override
   Widget build(BuildContext context) {
     final img = image;
-    return CupertinoPageScaffold(
-      navigationBar: CupertinoNavigationBar(
-        transitionBetweenRoutes: false,
-        middle: const Text('Edit'),
-        trailing: saving
-            ? const CupertinoActivityIndicator()
-            : CupertinoButton(padding: EdgeInsets.zero, onPressed: img == null ? null : save, child: const Text('Simpan')),
-      ),
-      child: SafeArea(
-        child: img == null
-            ? const Shimmer()
-            : Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(children: [
-                  Expanded(child: preview(img)),
-                  Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                    button(CupertinoIcons.rotate_right,
-                        () => change(e.copy(turns: (e.turns + (e.flip ? 3 : 1)) % 4, crop: const Edit().crop))),
-                    button(CupertinoIcons.arrow_right_arrow_left,
-                        () => change(e.copy(flip: !e.flip, crop: const Edit().crop))),
-                    button(CupertinoIcons.arrow_uturn_left,
-                        history.isEmpty ? null : () => setState(() => e = history.removeLast())),
-                    CupertinoButton(onPressed: () => change(const Edit()), child: const Text('Reset')),
-                  ]),
-                  CupertinoSlidingSegmentedControl<int>(
-                    groupValue: e.filter,
-                    onValueChanged: (v) => change(e.copy(filter: v)),
-                    children: {
-                      for (final (i, name) in ['Asli', 'Mono', 'Hangat', 'Dingin', 'Pudar'].indexed)
-                        i: Text(name, style: const TextStyle(fontSize: 13)),
-                    },
-                  ),
-                  slider('Kecerahan', e.b, -.3, .3, (v) => e.copy(b: v)),
-                  slider('Kontras', e.c, .5, 1.5, (v) => e.copy(c: v)),
-                  slider('Saturasi', e.s, 0, 2, (v) => e.copy(s: v)),
+    const tabs = [
+      ('Sesuaikan', CupertinoIcons.timer),
+      ('Filter', CupertinoIcons.color_filter),
+      ('Potong', CupertinoIcons.crop_rotate),
+    ];
+    return CupertinoTheme(
+      data: CupertinoTheme.of(context).copyWith(brightness: Brightness.light),
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.dark,
+        child: CupertinoPageScaffold(
+          backgroundColor: CupertinoColors.white,
+          child: SafeArea(
+            child: DefaultTextStyle(
+              style: const TextStyle(fontFamily: 'Inter', color: CupertinoColors.black, fontSize: 16),
+              child: Column(children: [
+                Row(children: [
+                  CupertinoButton(
+                      onPressed: cancel,
+                      child: const Text('Batal', style: TextStyle(color: CupertinoColors.black))),
+                  button(CupertinoIcons.arrow_uturn_left, history.isEmpty ? null : undo),
+                  button(CupertinoIcons.arrow_uturn_right, future.isEmpty ? null : redo),
+                  const Spacer(),
+                  if (history.isNotEmpty)
+                    CupertinoButton(
+                        padding: EdgeInsets.zero,
+                        onPressed: () => change(const Edit()),
+                        child: const Text('Reset', style: TextStyle(color: CupertinoColors.black))),
+                  saving
+                      ? const Padding(padding: EdgeInsets.all(16), child: CupertinoActivityIndicator())
+                      : CupertinoButton(
+                          onPressed: img == null || history.isEmpty ? null : save,
+                          child: Text('Selesai',
+                              style: TextStyle(
+                                  color: history.isEmpty ? CupertinoColors.systemGrey : yellow,
+                                  fontWeight: FontWeight.w600))),
                 ]),
-              ),
+                if (img == null)
+                  const Expanded(child: Shimmer())
+                else ...[
+                  Expanded(
+                    child: Stack(alignment: Alignment.bottomCenter, children: [
+                      Padding(padding: const EdgeInsets.all(12), child: preview(img)),
+                      if (mode == 0)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 20),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(color: CupertinoColors.white, borderRadius: BorderRadius.circular(5)),
+                          child: Text(tools[tool].$1.toUpperCase(),
+                              style: const TextStyle(fontSize: 13, letterSpacing: 1.2)),
+                        ),
+                    ]),
+                  ),
+                  SizedBox(
+                    height: 140,
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      child: KeyedSubtree(
+                          key: ValueKey(mode), child: [adjust(), filters(img), crop()][mode]),
+                    ),
+                  ),
+                  Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                    for (final (i, (name, icon)) in tabs.indexed)
+                      CupertinoButton(
+                        onPressed: () => setState(() => mode = i),
+                        child: Column(children: [
+                          Icon(CupertinoIcons.arrowtriangle_down_fill,
+                              size: 9, color: i == mode ? yellow : const Color(0x00000000)),
+                          const SizedBox(height: 6),
+                          Icon(icon, size: 28, color: i == mode ? CupertinoColors.black : CupertinoColors.systemGrey),
+                          const SizedBox(height: 2),
+                          Text(name,
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: i == mode ? CupertinoColors.black : CupertinoColors.systemGrey)),
+                        ]),
+                      ),
+                  ]),
+                ],
+              ]),
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
+class RulerPainter extends CustomPainter {
+  RulerPainter(this.value);
+  final double value;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final mid = size.width / 2;
+    for (var i = -20; i <= 20; i++) {
+      final x = mid + i * 9 - value * 180;
+      canvas.drawLine(Offset(x, 22), Offset(x, 34),
+          Paint()
+            ..strokeWidth = 1.2
+            ..color = i % 10 == 0 ? CupertinoColors.black : const Color(0xFF9A9A9E));
+    }
+    canvas.drawLine(Offset(mid, 2), Offset(mid, 34),
+        Paint()
+          ..strokeWidth = 1.5
+          ..color = CupertinoColors.black);
+  }
+
+  @override
+  bool shouldRepaint(RulerPainter old) => old.value != value;
+}
+
+/// Thirds grid with thick corner brackets.
 class CropPainter extends CustomPainter {
   CropPainter(this.crop);
   final Rect crop;
@@ -208,15 +438,25 @@ class CropPainter extends CustomPainter {
         crop.bottom * size.height);
     canvas.drawPath(
         Path.combine(PathOperation.difference, Path()..addRect(Offset.zero & size), Path()..addRect(r)),
-        Paint()..color = const Color(0x99000000));
-    canvas.drawRect(
-        r,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2
-          ..color = CupertinoColors.white);
-    for (final p in [r.topLeft, r.topRight, r.bottomLeft, r.bottomRight]) {
-      canvas.drawCircle(p, 8, Paint()..color = CupertinoColors.white);
+        Paint()..color = const Color(0xAA000000));
+    final thin = Paint()..color = const Color(0x88FFFFFF);
+    for (var i = 0; i <= 3; i++) {
+      final x = r.left + r.width * i / 3, y = r.top + r.height * i / 3;
+      canvas.drawLine(Offset(x, r.top), Offset(x, r.bottom), thin);
+      canvas.drawLine(Offset(r.left, y), Offset(r.right, y), thin);
+    }
+    final thick = Paint()
+      ..color = CupertinoColors.white
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.square;
+    for (final (p, dx, dy) in [
+      (r.topLeft, 1.0, 1.0),
+      (r.topRight, -1.0, 1.0),
+      (r.bottomLeft, 1.0, -1.0),
+      (r.bottomRight, -1.0, -1.0),
+    ]) {
+      canvas.drawLine(p, p.translate(22 * dx, 0), thick);
+      canvas.drawLine(p, p.translate(0, 22 * dy), thick);
     }
   }
 
