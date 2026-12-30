@@ -45,7 +45,7 @@ class _SearchPageState extends State<SearchPage> {
           middle: CupertinoSearchTextField(onChanged: (v) => setState(() => q = v.trim().toLowerCase())),
         ),
         child: SafeArea(
-          child: Gallery(title: 'Hasil', items: q.isEmpty ? const [] : widget.all.where(match).toList()),
+          child: Gallery(title: 'Hasil', empty: q.isEmpty ? 'Ketik nama file, album, atau tanggal' : 'Tidak ada hasil', items: q.isEmpty ? const [] : widget.all.where(match).toList()),
         ),
       );
 }

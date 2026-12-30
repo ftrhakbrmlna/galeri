@@ -11,6 +11,8 @@ import 'more.dart';
 import 'motion.dart';
 import 'loading.dart';
 import 'edit.dart';
+import 'states.dart';
+import 'dart:async';
 import 'package:flutter/services.dart';
 
 final screen = GlobalKey();
@@ -23,6 +25,7 @@ Future<void> main() async {
   const t = TextStyle(fontFamily: 'Inter', color: CupertinoColors.label, fontSize: 17);
   runApp(CupertinoApp(
     debugShowCheckedModeBanner: false,
+    title: 'Kala',
     theme: CupertinoThemeData(
       textTheme: CupertinoTextThemeData(
         textStyle: t,
@@ -34,7 +37,7 @@ Future<void> main() async {
     builder: (_, child) => RepaintBoundary(key: screen, child: child),
     home: launch != null && launch['action'] == 'view' && launch['uri'] != null
         ? External(Uri.parse(launch['uri'] as String), video: launch['type'] == 'video')
-        : const Home(),
+        : (picking != null ? const Home() : const Splash(Home())),
   ));
 }
 
@@ -82,19 +85,43 @@ class _HomeState extends State<Home> {
     super.initState();
     life = AppLifecycleListener(onResume: load);
     reload.addListener(load);
+    PhotoManager.addChangeCallback(mediaChanged);
+    PhotoManager.startChangeNotify();
     load();
   }
 
   @override
   void dispose() {
     reload.removeListener(load);
+    debounce?.cancel();
+    PhotoManager.removeChangeCallback(mediaChanged);
+    PhotoManager.stopChangeNotify();
     life.dispose();
     super.dispose();
   }
 
-  Future<void> load() async {
+  Timer? debounce;
+  // A burst of camera or download events becomes one reload.
+  void mediaChanged(Object? _) {
+    debounce?.cancel();
+    debounce = Timer(const Duration(milliseconds: 600), load);
+  }
+
+  bool asking = false;
+
+  // Only the first run and the retry button prompt; a resume after "Deny" must not ask again.
+  Future<void> load({bool ask = false}) async {
+    if (asking) return;
     final me = ++run;
-    final p = await PhotoManager.requestPermissionExtend();
+    final PermissionState p;
+    asking = true;
+    try {
+      p = perm != null && !perm!.hasAccess && !ask
+          ? await PhotoManager.getPermissionState(requestOption: const PermissionRequestOption())
+          : await PhotoManager.requestPermissionExtend();
+    } finally {
+      asking = false;
+    }
     if (!mounted || me != run) return;
     setState(() => perm = p);
     if (!p.hasAccess) return;
@@ -111,7 +138,7 @@ class _HomeState extends State<Home> {
       if (!mounted || me != run) return;
       items.addAll(part);
       // shortcut: publish only the first and final batch to limit rebuilds.
-      if (page == 0) {
+      if (page == 0 && !loaded) {
         setState(() {
           all = [...items];
           loaded = true;
@@ -129,16 +156,7 @@ class _HomeState extends State<Home> {
 
   @override
   Widget build(BuildContext context) {
-    if (perm != null && !perm!.hasAccess) {
-      return CupertinoPageScaffold(
-        child: Center(
-          child: CupertinoButton.filled(
-            onPressed: PhotoManager.openSetting,
-            child: const Text('Izinkan akses foto'),
-          ),
-        ),
-      );
-    }
+    if (perm != null && !perm!.hasAccess) return Denied(() => load(ask: true));
     return CupertinoPageScaffold(
       child: Stack(children: [
         for (final (i, page) in [
@@ -207,6 +225,11 @@ class _HomeState extends State<Home> {
               child: const Icon(CupertinoIcons.add),
             ),
           ),
+          if (albums.isEmpty)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: EmptyState(CupertinoIcons.rectangle_stack, 'Belum ada album', detail: 'Ketuk + untuk membuat album.'),
+            ),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 130),
             sliver: SliverGrid.count(
@@ -287,7 +310,8 @@ class _HomeState extends State<Home> {
 }
 
 class Gallery extends StatefulWidget {
-  const Gallery({super.key, required this.title, required this.items, this.filters = false, this.onLimited, this.album, this.secret = false});
+  const Gallery({super.key, required this.title, required this.items, this.filters = false, this.onLimited, this.album, this.secret = false, this.empty});
+  final String? empty;
   final String? album;
   final bool secret;
   final String title;
@@ -405,6 +429,12 @@ class _GalleryState extends State<Gallery> {
                     ]),
                   ),
                 ),
+                if (items.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: EmptyState(CupertinoIcons.photo_on_rectangle,
+                        widget.empty ?? (widget.album != null ? 'Album kosong' : 'Belum ada foto')),
+                  ),
                 for (final group in groupByDay(items, (a) => a.createDateTime)) ...[
                   SliverToBoxAdapter(
                     child: Padding(
@@ -629,6 +659,7 @@ class _ViewerState extends State<Viewer> {
                     image: AssetEntityImageProvider(a, isOriginal: false, thumbnailSize: const ThumbnailSize(1440, 2560)),
                     fit: BoxFit.cover,
                     gaplessPlayback: true,
+                    errorBuilder: broken,
                     frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : const Shimmer(),
                   ),
                 ]),

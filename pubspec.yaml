@@ -15,5 +15,7 @@ dev_dependencies:
   flutter_test: {sdk: flutter}
 flutter:
   fonts:
+    - family: NotoJava
+      fonts: [{asset: assets/fonts/NotoSansJavanese.ttf}]
     - family: Inter
       fonts: [{asset: assets/fonts/Inter.ttf}]

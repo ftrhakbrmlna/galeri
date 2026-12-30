@@ -172,7 +172,7 @@ class _EditPageState extends State<EditPage> {
     );
   }
 
-  Widget button(IconData icon, VoidCallback? onTap, [Color color = CupertinoColors.black]) => CupertinoButton(
+  Widget button(IconData icon, VoidCallback? onTap, [Color color = CupertinoColors.white]) => CupertinoButton(
         padding: const EdgeInsets.symmetric(horizontal: 12),
         onPressed: onTap,
         child: Icon(icon, size: 26, color: onTap == null ? CupertinoColors.systemGrey : color),
@@ -244,19 +244,19 @@ class _EditPageState extends State<EditPage> {
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: t == 0 ? const Color(0xFFCCCCCC) : null,
+                    color: t == 0 ? const Color(0xFF48484A) : null,
                     border: t == 0
                         ? null
                         : Border.all(
                             color: value(t).abs() >= .01
                                 ? yellow
-                                : (t == tool ? CupertinoColors.black : const Color(0xFFB3B3B3)),
+                                : (t == tool ? CupertinoColors.white : const Color(0xFFB3B3B3)),
                             width: 2),
                   ),
                   child: value(t).abs() < .01
-                      ? Icon(tools[t].$2, size: 26, color: CupertinoColors.black)
+                      ? Icon(tools[t].$2, size: 26, color: CupertinoColors.white)
                       : Text('${(value(t) * 100).round()}',
-                          style: const TextStyle(fontSize: 17, color: CupertinoColors.black)),
+                          style: const TextStyle(fontSize: 17, color: CupertinoColors.white)),
                 ),
               ),
             ),
@@ -297,7 +297,7 @@ class _EditPageState extends State<EditPage> {
                       ),
                       const SizedBox(height: 4),
                       Text(name,
-                          style: TextStyle(fontSize: 12, color: i == e.filter ? yellow : CupertinoColors.black)),
+                          style: TextStyle(fontSize: 12, color: i == e.filter ? yellow : CupertinoColors.white)),
                     ]),
                   ),
                 ),
@@ -323,19 +323,19 @@ class _EditPageState extends State<EditPage> {
       ('Potong', CupertinoIcons.crop_rotate),
     ];
     return CupertinoTheme(
-      data: CupertinoTheme.of(context).copyWith(brightness: Brightness.light),
+      data: CupertinoTheme.of(context).copyWith(brightness: Brightness.dark),
       child: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: SystemUiOverlayStyle.dark,
+        value: SystemUiOverlayStyle.light,
         child: CupertinoPageScaffold(
-          backgroundColor: CupertinoColors.white,
+          backgroundColor: CupertinoColors.black,
           child: SafeArea(
             child: DefaultTextStyle(
-              style: const TextStyle(fontFamily: 'Inter', color: CupertinoColors.black, fontSize: 16),
+              style: const TextStyle(fontFamily: 'Inter', color: CupertinoColors.white, fontSize: 16),
               child: Column(children: [
                 Row(children: [
                   CupertinoButton(
                       onPressed: cancel,
-                      child: const Text('Batal', style: TextStyle(color: CupertinoColors.black))),
+                      child: const Text('Batal', style: TextStyle(color: CupertinoColors.white))),
                   button(CupertinoIcons.arrow_uturn_left, history.isEmpty ? null : undo),
                   button(CupertinoIcons.arrow_uturn_right, future.isEmpty ? null : redo),
                   const Spacer(),
@@ -343,7 +343,7 @@ class _EditPageState extends State<EditPage> {
                     CupertinoButton(
                         padding: EdgeInsets.zero,
                         onPressed: () => change(const Edit()),
-                        child: const Text('Reset', style: TextStyle(color: CupertinoColors.black))),
+                        child: const Text('Reset', style: TextStyle(color: CupertinoColors.white))),
                   saving
                       ? const Padding(padding: EdgeInsets.all(16), child: CupertinoActivityIndicator())
                       : CupertinoButton(
@@ -363,7 +363,7 @@ class _EditPageState extends State<EditPage> {
                         Container(
                           margin: const EdgeInsets.only(bottom: 20),
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(color: CupertinoColors.white, borderRadius: BorderRadius.circular(5)),
+                          decoration: BoxDecoration(color: const Color(0xFF2C2C2E), borderRadius: BorderRadius.circular(5)),
                           child: Text(tools[tool].$1.toUpperCase(),
                               style: const TextStyle(fontSize: 13, letterSpacing: 1.2)),
                         ),
@@ -385,13 +385,13 @@ class _EditPageState extends State<EditPage> {
                           Icon(CupertinoIcons.arrowtriangle_down_fill,
                               size: 9, color: i == mode ? yellow : const Color(0x00000000)),
                           const SizedBox(height: 6),
-                          Icon(icon, size: 28, color: i == mode ? CupertinoColors.black : CupertinoColors.systemGrey),
+                          Icon(icon, size: 28, color: i == mode ? CupertinoColors.white : CupertinoColors.systemGrey),
                           const SizedBox(height: 2),
                           Text(name,
                               style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,
-                                  color: i == mode ? CupertinoColors.black : CupertinoColors.systemGrey)),
+                                  color: i == mode ? CupertinoColors.white : CupertinoColors.systemGrey)),
                         ]),
                       ),
                   ]),
@@ -416,12 +416,12 @@ class RulerPainter extends CustomPainter {
       canvas.drawLine(Offset(x, 22), Offset(x, 34),
           Paint()
             ..strokeWidth = 1.2
-            ..color = i % 10 == 0 ? CupertinoColors.black : const Color(0xFF9A9A9E));
+            ..color = i % 10 == 0 ? CupertinoColors.white : const Color(0xFF9A9A9E));
     }
     canvas.drawLine(Offset(mid, 2), Offset(mid, 34),
         Paint()
           ..strokeWidth = 1.5
-          ..color = CupertinoColors.black);
+          ..color = CupertinoColors.white);
   }
 
   @override

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'group.dart';
 
 late SharedPreferences prefs;
 const files = MethodChannel('galeri/files');
@@ -28,7 +29,11 @@ Future<void> initStore() async {
   trash = (jsonDecode(prefs.getString('trash') ?? '[]') as List).cast<Map<String, dynamic>>();
   if (await files.invokeMethod<bool>('allowed') ?? false) {
     for (final e in trash.where((e) => daysLeft(e) <= 0).toList()) {
-      await purge(e);
+      try {
+        await purge(e);
+      } catch (_) {
+        // Kept in the list and retried at the next start.
+      }
     }
   }
 }
@@ -44,12 +49,22 @@ Future<void> save() async {
 int daysLeft(Map<String, dynamic> e) =>
     30 - DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(e['t'] as int)).inDays;
 
+/// False while the SD card holding this path is removed.
+bool mounted(String path) => Directory(volumeRoot(path)).existsSync();
+
+Future<void> needSdAccess(String path) async {
+  if (await files.invokeMethod<bool>('sdNeeded', path) ?? false) {
+    await files.invokeMethod('sdGrant');
+    throw Exception('Pilih folder paling atas kartu SD, lalu ulangi');
+  }
+}
+
 Future<void> moveToTrash(AssetEntity a) async {
   final from = await files.invokeMethod<String>('path', a.id);
   if (from == null) throw Exception('File tidak ditemukan');
-  final dir = '${await files.invokeMethod<String>('root')}/.Sampah';
-  await Directory(dir).create(recursive: true);
-  await File('$dir/.nomedia').create();
+  await needSdAccess(from);
+  // One bin per volume, so nothing has to cross storage.
+  final dir = '${volumeRoot(from)}/.Sampah';
   final now = DateTime.now().millisecondsSinceEpoch;
   final entry = <String, dynamic>{
     'p': '$dir/${now}_${from.split('/').last}',
@@ -81,6 +96,8 @@ Future<void> moveToTrash(AssetEntity a) async {
 
 Future<void> restore(Map<String, dynamic> e) async {
   var to = e['o'] as String;
+  if (!mounted(to)) throw Exception('Kartu SD tidak terpasang');
+  await needSdAccess(to);
   if (await File(to).exists()) {
     final slash = to.lastIndexOf('/');
     to = '${to.substring(0, slash)}/pulih_${DateTime.now().millisecondsSinceEpoch}_${to.substring(slash + 1)}';
@@ -99,8 +116,11 @@ Future<void> restore(Map<String, dynamic> e) async {
 }
 
 Future<void> purge(Map<String, dynamic> e) async {
-  final f = File(e['p'] as String);
-  if (await f.exists()) await f.delete();
+  final path = e['p'] as String;
+  // A removed card keeps its entry, otherwise the file would be orphaned.
+  if (!mounted(path)) return;
+  await needSdAccess(path);
+  await files.invokeMethod('delete', path);
   trash.remove(e);
   await save();
 }

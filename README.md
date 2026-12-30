@@ -1,4 +1,4 @@
-# Galeri (tahap 3)
+# Kala
 Build: unggah isi folder ini (termasuk `.github`) ke repo GitHub, buka Actions > Build APK, unduh artifact `apk`.
 HP kentang umumnya pakai `arm64-v8a` atau `armeabi-v7a`.
 APK ditandatangani dengan kunci debug dari CI; versi baru mungkin perlu uninstall dulu (favorit ikut hilang).

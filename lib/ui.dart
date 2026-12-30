@@ -5,6 +5,7 @@ import 'package:video_player/video_player.dart';
 import 'store.dart';
 import 'motion.dart';
 import 'loading.dart';
+import 'states.dart';
 
 Future<T?> choose<T>(BuildContext context, String title, Map<String, T> options) => showCupertinoModalPopup<T>(
       context: context,
@@ -93,16 +94,18 @@ class TrashPage extends StatelessWidget {
             ),
           ),
           child: SafeArea(
-            child: ListView.builder(
+            child: trash.isEmpty
+                ? const EmptyState(CupertinoIcons.trash, 'Sampah kosong')
+                : ListView.builder(
               itemCount: trash.length,
               itemBuilder: (context, i) {
                 final e = trash[i];
                 return CupertinoListTile(
                   leading: e['video'] == true
                       ? const Icon(CupertinoIcons.videocam)
-                      : Image.file(File(e['p'] as String), cacheWidth: 120, fit: BoxFit.cover),
+                      : Image.file(File(e['p'] as String), cacheWidth: 120, fit: BoxFit.cover, errorBuilder: broken),
                   title: Text((e['o'] as String).split('/').last),
-                  subtitle: Text('${daysLeft(e)} hari lagi'),
+                  subtitle: Text(mounted(e['p'] as String) ? '${daysLeft(e)} hari lagi' : 'Kartu SD tidak terpasang'),
                   onTap: () async {
                     final action = await choose(context, 'Item di Sampah', {'Pulihkan': 1, 'Hapus permanen': 2});
                     if (action == null || !context.mounted) return;
@@ -128,6 +131,7 @@ class VideoView extends StatefulWidget {
 
 class _VideoViewState extends State<VideoView> {
   VideoPlayerController? player;
+  bool failed = false;
 
   @override
   void initState() {
@@ -140,7 +144,13 @@ class _VideoViewState extends State<VideoView> {
     final file = uri == null ? await widget.asset!.originFile : (uri.scheme == 'file' ? File.fromUri(uri) : null);
     if (!mounted || (file == null && uri == null)) return;
     final p = file != null ? VideoPlayerController.file(file) : VideoPlayerController.contentUri(uri!);
-    await p.initialize();
+    try {
+      await p.initialize();
+    } catch (_) {
+      await p.dispose();
+      if (mounted) setState(() => failed = true);
+      return;
+    }
     if (!mounted) return p.dispose();
     setState(() => player = p);
     await p.play();
@@ -155,14 +165,46 @@ class _VideoViewState extends State<VideoView> {
   @override
   Widget build(BuildContext context) {
     final p = player;
+    if (failed) return const EmptyState(CupertinoIcons.exclamationmark_triangle, 'Video rusak atau tidak didukung');
     if (p == null) {
       return widget.asset != null
           ? Stack(fit: StackFit.expand, children: [thumb(widget.asset!), const Shimmer()])
           : const Shimmer();
     }
-    return GestureDetector(
-      onTap: () => p.value.isPlaying ? p.pause() : p.play(),
-      child: Center(child: AspectRatio(aspectRatio: p.value.aspectRatio, child: VideoPlayer(p))),
-    );
+    void toggle() => p.value.isPlaying ? p.pause() : p.play();
+    return Stack(alignment: Alignment.bottomCenter, children: [
+      GestureDetector(
+        onTap: toggle,
+        child: Center(child: AspectRatio(aspectRatio: p.value.aspectRatio, child: VideoPlayer(p))),
+      ),
+      Container(
+        margin: const EdgeInsets.all(8),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        decoration: BoxDecoration(color: const Color(0xAA1C1C1E), borderRadius: BorderRadius.circular(24)),
+        child: ValueListenableBuilder(
+          valueListenable: p,
+          builder: (_, v, __) {
+            Widget icon(IconData data, VoidCallback onTap) => CupertinoButton(
+                padding: const EdgeInsets.all(10),
+                onPressed: onTap,
+                child: Icon(data, size: 20, color: CupertinoColors.white));
+            return Row(children: [
+              icon(v.isPlaying ? CupertinoIcons.pause_fill : CupertinoIcons.play_fill, toggle),
+              Expanded(
+                child: VideoProgressIndicator(p,
+                    allowScrubbing: true,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    colors: const VideoProgressColors(
+                        playedColor: Color(0xFFFFFFFF),
+                        bufferedColor: Color(0x55FFFFFF),
+                        backgroundColor: Color(0x33FFFFFF))),
+              ),
+              icon(v.volume == 0 ? CupertinoIcons.speaker_slash_fill : CupertinoIcons.speaker_2_fill,
+                  () => p.setVolume(v.volume == 0 ? 1 : 0)),
+            ]);
+          },
+        ),
+      ),
+    ]);
   }
 }

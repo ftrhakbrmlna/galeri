@@ -9,3 +9,6 @@ List<({DateTime day, List<T> items})> groupByDay<T>(List<T> list, DateTime Funct
   }
   return out;
 }
+
+/// Storage volume of an absolute path: internal memory or one SD card.
+String volumeRoot(String path) => RegExp(r'^/storage/(emulated/\d+|[^/]+)').firstMatch(path)![0]!;
