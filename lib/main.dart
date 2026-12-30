@@ -138,11 +138,11 @@ class _HomeState extends State<Home> {
               enabled: tab == i,
               child: AnimatedOpacity(
                 opacity: tab == i ? 1 : 0,
-                duration: const Duration(milliseconds: 280),
+                duration: const Duration(milliseconds: 180),
                 curve: Curves.easeOut,
                 child: AnimatedSlide(
                   offset: Offset(0, tab == i ? 0 : .015),
-                  duration: const Duration(milliseconds: 280),
+                  duration: const Duration(milliseconds: 180),
                   curve: Curves.easeOutCubic,
                   child: page,
                 ),
@@ -164,24 +164,34 @@ class _HomeState extends State<Home> {
                       setState(() => tab = i);
                     },
                     child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 250),
+                      duration: const Duration(milliseconds: 180),
                       curve: Curves.easeOutCubic,
+                      width: 76,
+                      height: 44,
                       margin: const EdgeInsets.all(4),
-                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
                       decoration: BoxDecoration(
                           color: tab == i ? const Color(0x33FFFFFF) : const Color(0x00FFFFFF),
-                          borderRadius: BorderRadius.circular(24)),
-                      child: Text(label, style: const TextStyle(fontFamily: 'Inter', fontSize: 14, color: CupertinoColors.white)),
+                          borderRadius: BorderRadius.circular(22)),
+                      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        Icon(const [CupertinoIcons.photo, CupertinoIcons.rectangle_stack, CupertinoIcons.square_grid_2x2][i],
+                            size: 20, color: CupertinoColors.white),
+                        Text(label,
+                            maxLines: 1,
+                            textScaler: TextScaler.noScaling,
+                            style: const TextStyle(fontFamily: 'Inter', fontSize: 10, color: CupertinoColors.white)),
+                      ]),
                     ),
                   ),
               ]),
             ),
+            const SizedBox(width: 10),
             CupertinoButton(
+              padding: EdgeInsets.zero,
               onPressed: () => Navigator.of(context)
-                  .push(CupertinoPageRoute<void>(builder: (_) => SearchPage(all))),
+                  .push(FastRoute<void>(builder: (_) => SearchPage(all))),
               child: const DecoratedBox(
                 decoration: BoxDecoration(color: Color(0xDD1C1C1E), shape: BoxShape.circle),
-                child: Padding(padding: EdgeInsets.all(12), child: Icon(CupertinoIcons.search, color: CupertinoColors.white)),
+                child: SizedBox(width: 44, height: 44, child: Icon(CupertinoIcons.search, size: 22, color: CupertinoColors.white)),
               ),
             ),
           ]),
@@ -222,7 +232,7 @@ class _HomeState extends State<Home> {
   Widget albumCard(String name) {
     final items = all.where((a) => albums[name]!.contains(a.id) && !gone.contains(a.id) && !hidden.contains(a.id)).toList();
     return Press(
-      onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(
+      onTap: () => Navigator.of(context).push(FastRoute<void>(
           builder: (_) => CupertinoPageScaffold(child: Gallery(title: name, items: items, album: name)))),
       onLongPress: (_) async {
         final action = await choose(context, name, {'Ganti nama': 1, 'Hapus album': 2});
@@ -258,7 +268,7 @@ class _HomeState extends State<Home> {
           onTap: () async {
             final items = await get();
             if (!mounted) return;
-            Navigator.of(context).push(CupertinoPageRoute<void>(
+            Navigator.of(context).push(FastRoute<void>(
                 builder: (_) => CupertinoPageScaffold(child: Gallery(title: name, items: items, album: album, secret: secret))));
           },
         );
@@ -273,7 +283,7 @@ class _HomeState extends State<Home> {
           CupertinoListTile(
             leading: const Icon(CupertinoIcons.trash),
             title: const Text('Sampah'),
-            onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const TrashPage())),
+            onTap: () => Navigator.of(context).push(FastRoute<void>(builder: (_) => const TrashPage())),
           ),
           row('Screenshot', CupertinoIcons.device_phone_portrait, () async => all
               .where((a) => '${a.relativePath} ${a.title}'.toLowerCase().contains('screenshot'))
@@ -467,7 +477,7 @@ Future<void> menu(BuildContext context, AssetEntity a, String? album, Alignment 
   final style = CupertinoTheme.of(context).textTheme.textStyle.copyWith(color: CupertinoColors.white);
   await showGeneralDialog<void>(
     context: context,
-    transitionDuration: const Duration(milliseconds: 320),
+    transitionDuration: const Duration(milliseconds: 230),
     transitionBuilder: (_, anim, __, child) =>
         FadeTransition(opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut), child: child),
     pageBuilder: (dialog, anim, __) {
@@ -516,7 +526,7 @@ Future<void> menu(BuildContext context, AssetEntity a, String? album, Alignment 
                       item('Copy', CupertinoIcons.doc_on_doc,
                           () => report(context, () => files.invokeMethod('copy', a.id))),
                       item('Set as Wallpaper', CupertinoIcons.photo, () => Navigator.of(context)
-                          .push(CupertinoPageRoute<void>(builder: (_) => WallpaperPage(a)))),
+                          .push(FastRoute<void>(builder: (_) => WallpaperPage(a)))),
                     ],
                     item('Info', CupertinoIcons.info, () => info(context, a)),
                     item('Share', CupertinoIcons.share, () => share([a])),
@@ -628,7 +638,7 @@ class _ViewerState extends State<Viewer> {
         onVerticalDragEnd: zoomed ? null : (d) => release(d.primaryVelocity ?? 0),
         onVerticalDragCancel: zoomed ? null : () => release(0),
         child: AnimatedContainer(
-          duration: Duration(milliseconds: dragging ? 0 : 260),
+          duration: Duration(milliseconds: dragging ? 0 : 200),
           curve: Curves.easeOutCubic,
           transformAlignment: Alignment.center,
           transform: Matrix4.translationValues(drag.dx, drag.dy, 0)

@@ -14,7 +14,7 @@ Widget thumb(AssetEntity a) => Image(
       gaplessPlayback: true,
       frameBuilder: (_, child, frame, sync) => sync
           ? child
-          : AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 220), child: child),
+          : AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 150), child: child),
     );
 
 /// The flying image is the cached thumbnail, so nothing pops in mid-flight.
@@ -26,8 +26,8 @@ Widget hero(AssetEntity a, Widget child) => Hero(
 
 Route<void> zoomRoute(Widget page) => PageRouteBuilder<void>(
       opaque: false,
-      transitionDuration: const Duration(milliseconds: 340),
-      reverseTransitionDuration: const Duration(milliseconds: 300),
+      transitionDuration: const Duration(milliseconds: 260),
+      reverseTransitionDuration: const Duration(milliseconds: 220),
       pageBuilder: (_, __, ___) => page,
       transitionsBuilder: (_, anim, __, child) =>
           FadeTransition(opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut), child: child),
@@ -62,9 +62,15 @@ class _PressState extends State<Press> {
               },
         child: AnimatedScale(
           scale: down ? .93 : 1,
-          duration: const Duration(milliseconds: 160),
+          duration: const Duration(milliseconds: 120),
           curve: Curves.easeOut,
           child: widget.child,
         ),
       );
+}
+
+class FastRoute<T> extends CupertinoPageRoute<T> {
+  FastRoute({required super.builder});
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 320);
 }
