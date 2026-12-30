@@ -570,10 +570,34 @@ class _ViewerState extends State<Viewer> {
   late int i = widget.index;
   bool zoomed = false, dragging = false;
   Offset drag = Offset.zero;
+  late final items = [...widget.items];
+  late final strip = ScrollController(initialScrollOffset: widget.index * 32.0);
+  bool scrubbing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    changed.addListener(sync);
+  }
+
+  void sync() {
+    if (!mounted || !items.any((x) => gone.contains(x.id))) return;
+    items.removeWhere((x) => gone.contains(x.id));
+    if (items.isEmpty) return Navigator.pop(context);
+    setState(() {
+      if (i >= items.length) i = items.length - 1;
+      zoomed = false;
+      zoom.value = Matrix4.identity();
+    });
+    page.jumpToPage(i);
+    if (strip.hasClients) strip.jumpTo(i * 32.0);
+  }
 
   @override
   void dispose() {
+    changed.removeListener(sync);
     page.dispose();
+    strip.dispose();
     zoom.dispose();
     super.dispose();
   }
@@ -590,7 +614,7 @@ class _ViewerState extends State<Viewer> {
   }
 
   Widget media(int n) {
-    final a = widget.items[n];
+    final a = items[n];
     final video = a.type == AssetType.video;
     final content = Center(
       child: AspectRatio(
@@ -611,8 +635,9 @@ class _ViewerState extends State<Viewer> {
         ),
       ),
     );
-    if (video) return content;
+    if (video) return KeyedSubtree(key: ValueKey(a.id), child: content);
     return InteractiveViewer(
+      key: ValueKey(a.id),
       transformationController: n == i ? zoom : null,
       panEnabled: zoomed,
       maxScale: 5,
@@ -624,47 +649,142 @@ class _ViewerState extends State<Viewer> {
   @override
   Widget build(BuildContext context) {
     final far = (drag.dy / 400).clamp(0.0, 1.0);
-    return CupertinoPageScaffold(
-      backgroundColor: CupertinoTheme.of(context).scaffoldBackgroundColor.withValues(alpha: 1 - far),
-      navigationBar: CupertinoNavigationBar(
-        transitionBetweenRoutes: false,
-        middle: Text('${i + 1} / ${widget.items.length}'),
-        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (widget.items[i].type == AssetType.image)
-            CupertinoButton(
-              padding: EdgeInsets.zero,
-              onPressed: () => Navigator.of(context).push(zoomRoute(EditPage(widget.items[i]))),
-              child: const Icon(CupertinoIcons.slider_horizontal_3),
+    final a = items[i];
+    final ink = CupertinoColors.label.resolveFrom(context);
+    Widget action(IconData icon, VoidCallback? onTap) => CupertinoButton(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          onPressed: onTap,
+          child: Icon(icon, size: 26, color: onTap == null ? CupertinoColors.systemGrey : ink),
+        );
+    Widget pill(List<Widget> children) => Container(
+          height: 54,
+          constraints: const BoxConstraints(minWidth: 54),
+          decoration: BoxDecoration(
+            color: const CupertinoDynamicColor.withBrightness(color: Color(0xFFFFFFFF), darkColor: Color(0xFF1C1C1E))
+                .resolveFrom(context),
+            borderRadius: BorderRadius.circular(27),
+            boxShadow: const [BoxShadow(color: Color(0x26000000), blurRadius: 12)],
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: children),
+        );
+    final d = a.createDateTime, now = DateTime.now();
+    final age = DateTime(now.year, now.month, now.day).difference(DateTime(d.year, d.month, d.day)).inDays;
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    final day = age == 0 ? 'Hari ini' : (age == 1 ? 'Kemarin' : '${d.day} ${months[d.month - 1]} ${d.year}');
+    final time = '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: CupertinoTheme.brightnessOf(context) == Brightness.dark
+          ? SystemUiOverlayStyle.light
+          : SystemUiOverlayStyle.dark,
+      child: CupertinoPageScaffold(
+        backgroundColor: CupertinoColors.systemBackground.resolveFrom(context).withValues(alpha: 1 - far),
+        child: SafeArea(
+          child: Column(children: [
+            Opacity(
+              opacity: 1 - far,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                  pill([action(CupertinoIcons.chevron_back, () => Navigator.pop(context))]),
+                  pill([
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        Text(day, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                        Text(time, style: const TextStyle(fontSize: 12)),
+                      ]),
+                    ),
+                  ]),
+                  pill([action(CupertinoIcons.ellipsis, () => menu(context, a, null, const Alignment(.85, -.85)))]),
+                ]),
+              ),
             ),
-          CupertinoButton(
-            padding: const EdgeInsets.only(left: 12),
-            onPressed: () => share([widget.items[i]]),
-            child: const Icon(CupertinoIcons.share),
-          ),
-        ]),
-      ),
-      child: GestureDetector(
-        onVerticalDragStart: zoomed ? null : (_) => setState(() => dragging = true),
-        onVerticalDragUpdate: zoomed ? null : (d) => setState(() => drag += d.delta),
-        onVerticalDragEnd: zoomed ? null : (d) => release(d.primaryVelocity ?? 0),
-        onVerticalDragCancel: zoomed ? null : () => release(0),
-        child: AnimatedContainer(
-          duration: Duration(milliseconds: dragging ? 0 : 200),
-          curve: Curves.easeOutCubic,
-          transformAlignment: Alignment.center,
-          transform: Matrix4.translationValues(drag.dx, drag.dy, 0)
-            ..multiply(Matrix4.diagonal3Values(1 - far * .3, 1 - far * .3, 1)),
-          child: PageView.builder(
-            controller: page,
-            physics: zoomed ? const NeverScrollableScrollPhysics() : const BouncingScrollPhysics(),
-            itemCount: widget.items.length,
-            onPageChanged: (v) => setState(() {
-              i = v;
-              zoomed = false;
-              zoom.value = Matrix4.identity();
-            }),
-            itemBuilder: (_, n) => media(n),
-          ),
+            Expanded(
+              child: GestureDetector(
+                onVerticalDragStart: zoomed ? null : (_) => setState(() => dragging = true),
+                onVerticalDragUpdate: zoomed ? null : (d) => setState(() => drag += d.delta),
+                onVerticalDragEnd: zoomed ? null : (d) => release(d.primaryVelocity ?? 0),
+                onVerticalDragCancel: zoomed ? null : () => release(0),
+                child: AnimatedContainer(
+                  duration: Duration(milliseconds: dragging ? 0 : 200),
+                  curve: Curves.easeOutCubic,
+                  transformAlignment: Alignment.center,
+                  transform: Matrix4.translationValues(drag.dx, drag.dy, 0)
+                    ..multiply(Matrix4.diagonal3Values(1 - far * .3, 1 - far * .3, 1)),
+                  child: PageView.builder(
+                    controller: page,
+                    physics: zoomed ? const NeverScrollableScrollPhysics() : const BouncingScrollPhysics(),
+                    itemCount: items.length,
+                    onPageChanged: (v) {
+                      setState(() {
+                        i = v;
+                        zoomed = false;
+                        zoom.value = Matrix4.identity();
+                      });
+                      if (!scrubbing && strip.hasClients) {
+                        strip.animateTo(v * 32.0,
+                            duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic);
+                      }
+                    },
+                    itemBuilder: (_, n) => media(n),
+                  ),
+                ),
+              ),
+            ),
+            Opacity(
+              opacity: 1 - far,
+              child: Column(children: [
+                // Filmstrip: tap a thumbnail or slide the strip to move between photos.
+                SizedBox(
+                  height: 48,
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: (n) {
+                      if (n is ScrollStartNotification) scrubbing = n.dragDetails != null;
+                      if (n is ScrollUpdateNotification && scrubbing) {
+                        final t = (n.metrics.pixels / 32).round().clamp(0, items.length - 1);
+                        if (t != i) page.jumpToPage(t);
+                      }
+                      if (n is ScrollEndNotification) scrubbing = false;
+                      return false;
+                    },
+                    child: ListView.builder(
+                      controller: strip,
+                      scrollDirection: Axis.horizontal,
+                      padding: EdgeInsets.symmetric(horizontal: (MediaQuery.sizeOf(context).width - 32) / 2),
+                      itemExtent: 32,
+                      itemCount: items.length,
+                      itemBuilder: (_, n) => GestureDetector(
+                        onTap: () => page.jumpToPage(n),
+                        child: AnimatedPadding(
+                          duration: const Duration(milliseconds: 150),
+                          padding: EdgeInsets.symmetric(horizontal: n == i ? 0 : 2, vertical: n == i ? 0 : 7),
+                          child: ClipRRect(borderRadius: BorderRadius.circular(3), child: thumb(items[n])),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
+                  child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                    pill([action(CupertinoIcons.share, () => share([a]))]),
+                    pill([
+                      ValueListenableBuilder(
+                        valueListenable: favorites,
+                        builder: (_, fav, __) => action(
+                            fav.contains(a.id) ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
+                            () => toggleFav(a.id)),
+                      ),
+                      action(CupertinoIcons.info, () => info(context, a)),
+                      action(CupertinoIcons.slider_horizontal_3,
+                          a.type == AssetType.image ? () => Navigator.of(context).push(zoomRoute(EditPage(a))) : null),
+                    ]),
+                    pill([action(CupertinoIcons.trash, () => delete(context, [a]))]),
+                  ]),
+                ),
+              ]),
+            ),
+          ]),
         ),
       ),
     );
