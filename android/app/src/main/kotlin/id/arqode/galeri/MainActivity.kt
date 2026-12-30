@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
@@ -21,6 +22,18 @@ import java.io.File
 import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
+    // Ask for the panel's highest refresh rate; many phones otherwise run apps at 60 Hz.
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 30) {
+            val screen = display ?: return
+            val best = screen.supportedModes
+                .filter { it.physicalWidth == screen.mode.physicalWidth }
+                .maxByOrNull { it.refreshRate } ?: return
+            window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galeri/files").setMethodCallHandler { call, result ->

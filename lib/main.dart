@@ -8,6 +8,8 @@ import 'group.dart';
 import 'store.dart';
 import 'ui.dart';
 import 'more.dart';
+import 'motion.dart';
+import 'package:flutter/services.dart';
 
 final screen = GlobalKey();
 
@@ -58,7 +60,6 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   List<AssetEntity> all = [];
-  List<AssetPathEntity> folders = [];
   PermissionState? perm;
   int tab = 0, run = 0;
   late final AppLifecycleListener life;
@@ -103,7 +104,6 @@ class _HomeState extends State<Home> {
     if (!mounted || me != run) return;
     setState(() {
       all = items;
-      folders = paths.where((e) => !e.isAll).toList();
     });
   }
 
@@ -121,15 +121,34 @@ class _HomeState extends State<Home> {
     }
     return CupertinoPageScaffold(
       child: Stack(children: [
-        tab == 0
-            ? Gallery(title: 'Library', items: all, filters: true,
-                onLimited: perm == PermissionState.limited
-                    ? () async {
-                        await PhotoManager.presentLimited();
-                        await load();
-                      }
-                    : null)
-            : ValueListenableBuilder(valueListenable: changed, builder: (_, __, ___) => collections()),
+        for (final (i, page) in [
+          Gallery(title: 'Library', items: all, filters: true,
+              onLimited: perm == PermissionState.limited
+                  ? () async {
+                      await PhotoManager.presentLimited();
+                      await load();
+                    }
+                  : null),
+          ValueListenableBuilder(valueListenable: changed, builder: (_, __, ___) => albumTab()),
+          ValueListenableBuilder(valueListenable: changed, builder: (_, __, ___) => collections()),
+        ].indexed)
+          IgnorePointer(
+            ignoring: tab != i,
+            child: HeroMode(
+              enabled: tab == i,
+              child: AnimatedOpacity(
+                opacity: tab == i ? 1 : 0,
+                duration: const Duration(milliseconds: 280),
+                curve: Curves.easeOut,
+                child: AnimatedSlide(
+                  offset: Offset(0, tab == i ? 0 : .015),
+                  duration: const Duration(milliseconds: 280),
+                  curve: Curves.easeOutCubic,
+                  child: page,
+                ),
+              ),
+            ),
+          ),
         Positioned(
           left: 0,
           right: 0,
@@ -138,11 +157,22 @@ class _HomeState extends State<Home> {
             Container(
               decoration: BoxDecoration(color: const Color(0xDD1C1C1E), borderRadius: BorderRadius.circular(30)),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
-                for (final (i, label) in ['Library', 'Collections'].indexed)
-                  CupertinoButton(
-                    onPressed: () => setState(() => tab = i),
-                    child: Text(label, style: TextStyle(fontFamily: 'Inter',
-                        color: tab == i ? CupertinoColors.activeBlue : CupertinoColors.white)),
+                for (final (i, label) in ['Library', 'Album', 'Collections'].indexed)
+                  GestureDetector(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      setState(() => tab = i);
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 250),
+                      curve: Curves.easeOutCubic,
+                      margin: const EdgeInsets.all(4),
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+                      decoration: BoxDecoration(
+                          color: tab == i ? const Color(0x33FFFFFF) : const Color(0x00FFFFFF),
+                          borderRadius: BorderRadius.circular(24)),
+                      child: Text(label, style: const TextStyle(fontFamily: 'Inter', fontSize: 14, color: CupertinoColors.white)),
+                    ),
                   ),
               ]),
             ),
@@ -156,6 +186,66 @@ class _HomeState extends State<Home> {
             ),
           ]),
         ),
+      ]),
+    );
+  }
+
+  Widget albumTab() => CustomScrollView(
+        physics: const BouncingScrollPhysics(),
+        slivers: [
+          CupertinoSliverNavigationBar(
+            largeTitle: const Text('Album'),
+            trailing: CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: () async {
+                final name = await askName(context);
+                if (name == null) return;
+                albums[name] = {};
+                await save();
+              },
+              child: const Icon(CupertinoIcons.add),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 110),
+            sliver: SliverGrid.count(
+              crossAxisCount: 2,
+              mainAxisSpacing: 16,
+              crossAxisSpacing: 16,
+              childAspectRatio: .8,
+              children: [for (final name in albums.keys) albumCard(name)],
+            ),
+          ),
+        ],
+      );
+
+  Widget albumCard(String name) {
+    final items = all.where((a) => albums[name]!.contains(a.id) && !gone.contains(a.id) && !hidden.contains(a.id)).toList();
+    return Press(
+      onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(
+          builder: (_) => CupertinoPageScaffold(child: Gallery(title: name, items: items, album: name)))),
+      onLongPress: (_) async {
+        final action = await choose(context, name, {'Ganti nama': 1, 'Hapus album': 2});
+        if (action == null || !mounted) return;
+        final next = action == 1 ? await askName(context) : null;
+        if (action == 1 && next == null) return;
+        final ids = albums.remove(name)!;
+        if (next != null) albums[next] = ids;
+        await save();
+      },
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: SizedBox.expand(
+              child: items.isEmpty
+                  ? const ColoredBox(color: Color(0x22808080), child: Icon(CupertinoIcons.photo_on_rectangle))
+                  : thumb(items.first),
+            ),
+          ),
+        ),
+        Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        Text('${items.length}', style: const TextStyle(fontSize: 13, color: CupertinoColors.systemGrey)),
       ]),
     );
   }
@@ -177,30 +267,6 @@ class _HomeState extends State<Home> {
       slivers: [
         const CupertinoSliverNavigationBar(largeTitle: Text('Collections')),
         SliverList.list(children: [
-          for (final name in albums.keys)
-            GestureDetector(
-              onLongPress: () async {
-                final action = await choose(context, name, {'Ganti nama': 1, 'Hapus album': 2});
-                if (action == null || !mounted) return;
-                final next = action == 1 ? await askName(context) : null;
-                if (action == 1 && next == null) return;
-                final ids = albums.remove(name)!;
-                if (next != null) albums[next] = ids;
-                await save();
-              },
-              child: row(name, CupertinoIcons.rectangle_stack,
-                  () async => all.where((a) => albums[name]?.contains(a.id) ?? false).toList(), album: name),
-            ),
-          CupertinoListTile(
-            leading: const Icon(CupertinoIcons.add),
-            title: const Text('Album baru'),
-            onTap: () async {
-              final name = await askName(context);
-              if (name == null) return;
-              albums[name] = {};
-              await save();
-            },
-          ),
           row('Favorit', CupertinoIcons.heart, () async => all.where((a) => favorites.value.contains(a.id)).toList()),
           row('Video', CupertinoIcons.videocam, () async => all.where((a) => a.type == AssetType.video).toList()),
           row('Disembunyikan', CupertinoIcons.eye_slash, () async => all.where((a) => hidden.contains(a.id)).toList(), secret: true),
@@ -209,8 +275,9 @@ class _HomeState extends State<Home> {
             title: const Text('Sampah'),
             onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const TrashPage())),
           ),
-          for (final f in folders)
-            row(f.name, CupertinoIcons.folder, () async => f.getAssetListRange(start: 0, end: await f.assetCountAsync)),
+          row('Screenshot', CupertinoIcons.device_phone_portrait, () async => all
+              .where((a) => '${a.relativePath} ${a.title}'.toLowerCase().contains('screenshot'))
+              .toList()),
           const SizedBox(height: 100),
         ]),
       ],
@@ -248,10 +315,12 @@ class _GalleryState extends State<Gallery> {
     }
   }
 
-  void lift(PointerEvent e) => setState(() {
-        pointers.remove(e.pointer);
-        start = null;
-      });
+  void lift(PointerEvent e) {
+    final two = pointers.length == 2;
+    pointers.remove(e.pointer);
+    start = null;
+    if (two) setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -271,10 +340,12 @@ class _GalleryState extends State<Gallery> {
             _ => source,
           };
           return Listener(
-            onPointerDown: (e) => setState(() {
+            onPointerDown: (e) {
               pointers[e.pointer] = e.position;
-              if (pointers.length == 2) start = (pointers.values.first - pointers.values.last).distance;
-            }),
+              if (pointers.length == 2) {
+                setState(() => start = (pointers.values.first - pointers.values.last).distance);
+              }
+            },
             onPointerMove: pinch,
             onPointerUp: lift,
             onPointerCancel: lift,
@@ -351,7 +422,7 @@ class _GalleryState extends State<Gallery> {
         },
       );
 
-  Widget tile(BuildContext context, List<AssetEntity> items, AssetEntity a) => GestureDetector(
+  Widget tile(BuildContext context, List<AssetEntity> items, AssetEntity a) => Press(
         key: ValueKey(a.id),
         onTap: () {
           if (picking != null) {
@@ -360,15 +431,12 @@ class _GalleryState extends State<Gallery> {
             setState(() => picked!.remove(a.id) || picked!.add(a.id));
           } else {
             Navigator.of(context, rootNavigator: true)
-                .push(CupertinoPageRoute<void>(builder: (_) => Viewer(items, items.indexOf(a))));
+                .push(zoomRoute(Viewer(items, items.indexOf(a))));
           }
         },
-        onLongPress: picking != null ? null : () => menu(this.context, a, widget.album),
+        onLongPress: picking != null ? null : (origin) => menu(this.context, a, widget.album, origin),
         child: Stack(fit: StackFit.expand, children: [
-          Hero(
-            tag: a.id,
-            child: AssetEntityImage(a, isOriginal: false, thumbnailSize: const ThumbnailSize.square(200), fit: BoxFit.cover),
-          ),
+          hero(a, thumb(a)),
           if (a.type == AssetType.video)
             Positioned(
               right: 4,
@@ -383,7 +451,8 @@ class _GalleryState extends State<Gallery> {
       );
 }
 
-Future<void> menu(BuildContext context, AssetEntity a, String? album) async {
+Future<void> menu(BuildContext context, AssetEntity a, String? album, Alignment origin) async {
+  HapticFeedback.mediumImpact();
   // Blur is rendered once into an image, never per frame.
   final box = screen.currentContext!.findRenderObject()! as RenderRepaintBoundary;
   final shot = await box.toImage(pixelRatio: .25);
@@ -398,7 +467,10 @@ Future<void> menu(BuildContext context, AssetEntity a, String? album) async {
   final style = CupertinoTheme.of(context).textTheme.textStyle.copyWith(color: CupertinoColors.white);
   await showGeneralDialog<void>(
     context: context,
-    pageBuilder: (dialog, _, __) {
+    transitionDuration: const Duration(milliseconds: 320),
+    transitionBuilder: (_, anim, __, child) =>
+        FadeTransition(opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut), child: child),
+    pageBuilder: (dialog, anim, __) {
       Widget item(String label, IconData icon, VoidCallback onTap, [Color color = CupertinoColors.white]) => GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () {
@@ -419,7 +491,11 @@ Future<void> menu(BuildContext context, AssetEntity a, String? album) async {
           child: Stack(fit: StackFit.expand, children: [
             RawImage(image: blurred, fit: BoxFit.cover),
             const ColoredBox(color: Color(0x88000000)),
-            SafeArea(
+            ScaleTransition(
+              alignment: origin,
+              scale: Tween<double>(begin: .7, end: 1).animate(
+                  CurvedAnimation(parent: anim, curve: Curves.easeOutBack, reverseCurve: Curves.easeInCubic)),
+              child: SafeArea(
               child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                 Flexible(
                   child: Padding(
@@ -460,7 +536,7 @@ Future<void> menu(BuildContext context, AssetEntity a, String? album) async {
                   ]),
                 ))),
               ]),
-            ),
+            )),
           ]),
         ),
       );
@@ -481,7 +557,8 @@ class _ViewerState extends State<Viewer> {
   late final page = PageController(initialPage: widget.index);
   final zoom = TransformationController();
   late int i = widget.index;
-  bool zoomed = false;
+  bool zoomed = false, dragging = false;
+  Offset drag = Offset.zero;
 
   @override
   void dispose() {
@@ -490,45 +567,85 @@ class _ViewerState extends State<Viewer> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) => CupertinoPageScaffold(
-        navigationBar: CupertinoNavigationBar(
-          middle: Text('${i + 1} / ${widget.items.length}'),
-          trailing: CupertinoButton(
-            padding: EdgeInsets.zero,
-            onPressed: () => share([widget.items[i]]),
-            child: const Icon(CupertinoIcons.share),
-          ),
+  void release(double velocity) {
+    if (drag.dy > 120 || velocity > 700) {
+      Navigator.pop(context);
+    } else {
+      setState(() {
+        dragging = false;
+        drag = Offset.zero;
+      });
+    }
+  }
+
+  Widget media(int n) {
+    final a = widget.items[n];
+    final video = a.type == AssetType.video;
+    final content = Center(
+      child: AspectRatio(
+        aspectRatio: ratio(a),
+        child: hero(
+          a,
+          video
+              ? VideoView(asset: a)
+              : Stack(fit: StackFit.expand, children: [
+                  thumb(a),
+                  AssetEntityImage(a,
+                      isOriginal: false,
+                      thumbnailSize: const ThumbnailSize(1440, 2560),
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true),
+                ]),
         ),
-        child: GestureDetector(
-          onVerticalDragEnd: zoomed
-              ? null
-              : (d) {
-                  if ((d.primaryVelocity ?? 0) > 300) Navigator.pop(context);
-                },
+      ),
+    );
+    if (video) return content;
+    return InteractiveViewer(
+      transformationController: n == i ? zoom : null,
+      panEnabled: zoomed,
+      maxScale: 5,
+      onInteractionEnd: (_) => setState(() => zoomed = zoom.value.getMaxScaleOnAxis() > 1.01),
+      child: content,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final far = (drag.dy / 400).clamp(0.0, 1.0);
+    return CupertinoPageScaffold(
+      backgroundColor: CupertinoTheme.of(context).scaffoldBackgroundColor.withValues(alpha: 1 - far),
+      navigationBar: CupertinoNavigationBar(
+        middle: Text('${i + 1} / ${widget.items.length}'),
+        trailing: CupertinoButton(
+          padding: EdgeInsets.zero,
+          onPressed: () => share([widget.items[i]]),
+          child: const Icon(CupertinoIcons.share),
+        ),
+      ),
+      child: GestureDetector(
+        onVerticalDragStart: zoomed ? null : (_) => setState(() => dragging = true),
+        onVerticalDragUpdate: zoomed ? null : (d) => setState(() => drag += d.delta),
+        onVerticalDragEnd: zoomed ? null : (d) => release(d.primaryVelocity ?? 0),
+        onVerticalDragCancel: zoomed ? null : () => release(0),
+        child: AnimatedContainer(
+          duration: Duration(milliseconds: dragging ? 0 : 260),
+          curve: Curves.easeOutCubic,
+          transformAlignment: Alignment.center,
+          transform: Matrix4.translationValues(drag.dx, drag.dy, 0)
+            ..multiply(Matrix4.diagonal3Values(1 - far * .3, 1 - far * .3, 1)),
           child: PageView.builder(
             controller: page,
-            physics: zoomed ? const NeverScrollableScrollPhysics() : null,
+            physics: zoomed ? const NeverScrollableScrollPhysics() : const BouncingScrollPhysics(),
             itemCount: widget.items.length,
             onPageChanged: (v) => setState(() {
               i = v;
               zoomed = false;
               zoom.value = Matrix4.identity();
             }),
-            itemBuilder: (_, n) => widget.items[n].type == AssetType.video
-                ? VideoView(asset: widget.items[n])
-                : InteractiveViewer(
-              transformationController: n == i ? zoom : null,
-              panEnabled: zoomed,
-              maxScale: 5,
-              onInteractionEnd: (_) => setState(() => zoomed = zoom.value.getMaxScaleOnAxis() > 1.01),
-              child: Hero(
-                tag: widget.items[n].id,
-                child: AssetEntityImage(widget.items[n],
-                    isOriginal: false, thumbnailSize: const ThumbnailSize(1440, 2560), fit: BoxFit.contain),
-              ),
-            ),
+            itemBuilder: (_, n) => media(n),
           ),
         ),
-      );
+      ),
+    );
+  }
 }

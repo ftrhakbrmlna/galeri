@@ -3,6 +3,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:video_player/video_player.dart';
 import 'store.dart';
+import 'motion.dart';
 
 Future<T?> choose<T>(BuildContext context, String title, Map<String, T> options) => showCupertinoModalPopup<T>(
       context: context,
@@ -153,7 +154,7 @@ class _VideoViewState extends State<VideoView> {
   @override
   Widget build(BuildContext context) {
     final p = player;
-    if (p == null) return const CupertinoActivityIndicator();
+    if (p == null) return widget.asset != null ? thumb(widget.asset!) : const CupertinoActivityIndicator();
     return GestureDetector(
       onTap: () => p.value.isPlaying ? p.pause() : p.play(),
       child: Center(child: AspectRatio(aspectRatio: p.value.aspectRatio, child: VideoPlayer(p))),
