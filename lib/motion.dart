@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:photo_manager_image_provider/photo_manager_image_provider.dart';
+import 'loading.dart';
 
 double ratio(AssetEntity a) {
   if (a.width == 0 || a.height == 0) return 1;
@@ -12,25 +13,28 @@ Widget thumb(AssetEntity a) => Image(
       image: AssetEntityImageProvider(a, isOriginal: false, thumbnailSize: const ThumbnailSize.square(200)),
       fit: BoxFit.cover,
       gaplessPlayback: true,
-      frameBuilder: (_, child, frame, sync) => sync
-          ? child
-          : AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 150), child: child),
+      frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : const ColoredBox(color: grey),
     );
 
 /// The flying image is the cached thumbnail, so nothing pops in mid-flight.
 Widget hero(AssetEntity a, Widget child) => Hero(
       tag: a.id,
-      flightShuttleBuilder: (a1, a2, a3, a4, a5) => thumb(a),
+      flightShuttleBuilder: (a1, a2, a3, a4, a5) => Image(
+        image: AssetEntityImageProvider(a, isOriginal: false, thumbnailSize: const ThumbnailSize.square(200)),
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+      ),
       child: child,
     );
 
 Route<void> zoomRoute(Widget page) => PageRouteBuilder<void>(
       opaque: false,
       transitionDuration: const Duration(milliseconds: 260),
-      reverseTransitionDuration: const Duration(milliseconds: 220),
+      reverseTransitionDuration: const Duration(milliseconds: 250),
       pageBuilder: (_, __, ___) => page,
       transitionsBuilder: (_, anim, __, child) =>
-          FadeTransition(opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut), child: child),
+          FadeTransition(
+          opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut, reverseCurve: Curves.easeIn), child: child),
     );
 
 class Press extends StatefulWidget {
@@ -70,7 +74,7 @@ class _PressState extends State<Press> {
 }
 
 class FastRoute<T> extends CupertinoPageRoute<T> {
-  FastRoute({required super.builder});
+  FastRoute({required WidgetBuilder builder}) : super(builder: (_) => Deferred(builder));
   @override
   Duration get transitionDuration => const Duration(milliseconds: 320);
 }

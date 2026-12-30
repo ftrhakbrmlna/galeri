@@ -9,6 +9,7 @@ import 'store.dart';
 import 'ui.dart';
 import 'more.dart';
 import 'motion.dart';
+import 'loading.dart';
 import 'package:flutter/services.dart';
 
 final screen = GlobalKey();
@@ -61,7 +62,18 @@ class Home extends StatefulWidget {
 class _HomeState extends State<Home> {
   List<AssetEntity> all = [];
   PermissionState? perm;
-  int tab = 0, run = 0;
+  int tab = 0, run = 0, switches = 0;
+  bool loaded = false, switching = false;
+
+  Future<void> select(int i) async {
+    final me = ++switches;
+    setState(() {
+      tab = i;
+      switching = true;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 220));
+    if (mounted && me == switches) setState(() => switching = false);
+  }
   late final AppLifecycleListener life;
 
   @override
@@ -98,12 +110,18 @@ class _HomeState extends State<Home> {
       if (!mounted || me != run) return;
       items.addAll(part);
       // shortcut: publish only the first and final batch to limit rebuilds.
-      if (page == 0) setState(() => all = [...items]);
+      if (page == 0) {
+        setState(() {
+          all = [...items];
+          loaded = true;
+        });
+      }
       if (part.length < 500) break;
     }
     if (!mounted || me != run) return;
     setState(() {
       all = items;
+      loaded = true;
     });
   }
 
@@ -149,52 +167,23 @@ class _HomeState extends State<Home> {
               ),
             ),
           ),
+        Positioned.fill(
+          child: IgnorePointer(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 160),
+              child: switching || !loaded ? const SkeletonPage() : const SizedBox.shrink(),
+            ),
+          ),
+        ),
         Positioned(
           left: 0,
           right: 0,
-          bottom: MediaQuery.paddingOf(context).bottom + 12,
-          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Container(
-              decoration: BoxDecoration(color: const Color(0xDD1C1C1E), borderRadius: BorderRadius.circular(30)),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                for (final (i, label) in ['Library', 'Album', 'Collections'].indexed)
-                  GestureDetector(
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      setState(() => tab = i);
-                    },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOutCubic,
-                      width: 76,
-                      height: 44,
-                      margin: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                          color: tab == i ? const Color(0x33FFFFFF) : const Color(0x00FFFFFF),
-                          borderRadius: BorderRadius.circular(22)),
-                      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                        Icon(const [CupertinoIcons.photo, CupertinoIcons.rectangle_stack, CupertinoIcons.square_grid_2x2][i],
-                            size: 20, color: CupertinoColors.white),
-                        Text(label,
-                            maxLines: 1,
-                            textScaler: TextScaler.noScaling,
-                            style: const TextStyle(fontFamily: 'Inter', fontSize: 10, color: CupertinoColors.white)),
-                      ]),
-                    ),
-                  ),
-              ]),
-            ),
-            const SizedBox(width: 10),
-            CupertinoButton(
-              padding: EdgeInsets.zero,
-              onPressed: () => Navigator.of(context)
-                  .push(FastRoute<void>(builder: (_) => SearchPage(all))),
-              child: const DecoratedBox(
-                decoration: BoxDecoration(color: Color(0xDD1C1C1E), shape: BoxShape.circle),
-                child: SizedBox(width: 44, height: 44, child: Icon(CupertinoIcons.search, size: 22, color: CupertinoColors.white)),
-              ),
-            ),
-          ]),
+          bottom: MediaQuery.paddingOf(context).bottom + 10,
+          child: BottomBar(
+            tab: tab,
+            onSelect: select,
+            onSearch: () => Navigator.of(context).push(FastRoute<void>(builder: (_) => SearchPage(all))),
+          ),
         ),
       ]),
     );
@@ -217,7 +206,7 @@ class _HomeState extends State<Home> {
             ),
           ),
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 110),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 130),
             sliver: SliverGrid.count(
               crossAxisCount: 2,
               mainAxisSpacing: 16,
@@ -288,7 +277,7 @@ class _HomeState extends State<Home> {
           row('Screenshot', CupertinoIcons.device_phone_portrait, () async => all
               .where((a) => '${a.relativePath} ${a.title}'.toLowerCase().contains('screenshot'))
               .toList()),
-          const SizedBox(height: 100),
+          const SizedBox(height: 130),
         ]),
       ],
     );
@@ -360,6 +349,7 @@ class _GalleryState extends State<Gallery> {
             onPointerUp: lift,
             onPointerCancel: lift,
             child: CustomScrollView(
+              cacheExtent: 0,
               physics: pointers.length > 1 ? const NeverScrollableScrollPhysics() : const BouncingScrollPhysics(),
               slivers: [
                 CupertinoSliverNavigationBar(
@@ -405,7 +395,10 @@ class _GalleryState extends State<Gallery> {
                         CupertinoSlidingSegmentedControl<int>(
                           groupValue: filter,
                           onValueChanged: (v) => setState(() => filter = v!),
-                          children: const {0: Text('Semua'), 1: Text('Terkini'), 2: Text('Video'), 3: Text('Favorit')},
+                          children: {
+                            for (final (n, label) in ['Semua', 'Terkini', 'Video', 'Favorit'].indexed)
+                              n: SizedBox(height: 40, child: Center(child: Text(label, style: const TextStyle(fontSize: 18)))),
+                          },
                         ),
                     ]),
                   ),
@@ -425,15 +418,16 @@ class _GalleryState extends State<Gallery> {
                     itemBuilder: (context, i) => tile(context, items, group.items[i]),
                   ),
                 ],
-                const SliverToBoxAdapter(child: SizedBox(height: 100)),
+                const SliverToBoxAdapter(child: SizedBox(height: 130)),
               ],
             ),
           );
         },
       );
 
-  Widget tile(BuildContext context, List<AssetEntity> items, AssetEntity a) => Press(
+  Widget tile(BuildContext context, List<AssetEntity> items, AssetEntity a) => FadeUp(
         key: ValueKey(a.id),
+        child: Press(
         onTap: () {
           if (picking != null) {
             files.invokeMethod('pick', {'id': a.id, 'video': a.type == AssetType.video});
@@ -458,7 +452,7 @@ class _GalleryState extends State<Gallery> {
             const Align(alignment: Alignment.topRight,
                 child: Icon(CupertinoIcons.check_mark_circled_solid, color: CupertinoColors.activeBlue)),
         ]),
-      );
+      ));
 }
 
 Future<void> menu(BuildContext context, AssetEntity a, String? album, Alignment origin) async {
@@ -600,11 +594,12 @@ class _ViewerState extends State<Viewer> {
               ? VideoView(asset: a)
               : Stack(fit: StackFit.expand, children: [
                   thumb(a),
-                  AssetEntityImage(a,
-                      isOriginal: false,
-                      thumbnailSize: const ThumbnailSize(1440, 2560),
-                      fit: BoxFit.cover,
-                      gaplessPlayback: true),
+                  Image(
+                    image: AssetEntityImageProvider(a, isOriginal: false, thumbnailSize: const ThumbnailSize(1440, 2560)),
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : const Shimmer(),
+                  ),
                 ]),
         ),
       ),
@@ -625,6 +620,7 @@ class _ViewerState extends State<Viewer> {
     return CupertinoPageScaffold(
       backgroundColor: CupertinoTheme.of(context).scaffoldBackgroundColor.withValues(alpha: 1 - far),
       navigationBar: CupertinoNavigationBar(
+        transitionBetweenRoutes: false,
         middle: Text('${i + 1} / ${widget.items.length}'),
         trailing: CupertinoButton(
           padding: EdgeInsets.zero,
