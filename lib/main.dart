@@ -10,6 +10,7 @@ import 'ui.dart';
 import 'more.dart';
 import 'motion.dart';
 import 'loading.dart';
+import 'edit.dart';
 import 'package:flutter/services.dart';
 
 final screen = GlobalKey();
@@ -121,6 +122,7 @@ class _HomeState extends State<Home> {
     if (!mounted || me != run) return;
     setState(() {
       all = items;
+      library = items;
       loaded = true;
     });
   }
@@ -522,7 +524,12 @@ Future<void> menu(BuildContext context, AssetEntity a, String? album, Alignment 
                       item('Set as Wallpaper', CupertinoIcons.photo, () => Navigator.of(context)
                           .push(FastRoute<void>(builder: (_) => WallpaperPage(a)))),
                     ],
+                    if (a.type == AssetType.image)
+                      item('Edit', CupertinoIcons.slider_horizontal_3,
+                          () => Navigator.of(context).push(zoomRoute(EditPage(a)))),
                     item('Info', CupertinoIcons.info, () => info(context, a)),
+                    item('Show in All Photos', CupertinoIcons.photo_on_rectangle,
+                        () => Navigator.of(context).push(FastRoute<void>(builder: (_) => AllPhotos(a.id)))),
                     item('Share', CupertinoIcons.share, () => share([a])),
                     item('Favorite', favorites.value.contains(a.id) ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
                         () => toggleFav(a.id)),
@@ -622,11 +629,19 @@ class _ViewerState extends State<Viewer> {
       navigationBar: CupertinoNavigationBar(
         transitionBetweenRoutes: false,
         middle: Text('${i + 1} / ${widget.items.length}'),
-        trailing: CupertinoButton(
-          padding: EdgeInsets.zero,
-          onPressed: () => share([widget.items[i]]),
-          child: const Icon(CupertinoIcons.share),
-        ),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (widget.items[i].type == AssetType.image)
+            CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: () => Navigator.of(context).push(zoomRoute(EditPage(widget.items[i]))),
+              child: const Icon(CupertinoIcons.slider_horizontal_3),
+            ),
+          CupertinoButton(
+            padding: const EdgeInsets.only(left: 12),
+            onPressed: () => share([widget.items[i]]),
+            child: const Icon(CupertinoIcons.share),
+          ),
+        ]),
       ),
       child: GestureDetector(
         onVerticalDragStart: zoomed ? null : (_) => setState(() => dragging = true),
@@ -649,6 +664,39 @@ class _ViewerState extends State<Viewer> {
               zoom.value = Matrix4.identity();
             }),
             itemBuilder: (_, n) => media(n),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Plain newest-first grid, opened at the chosen photo.
+class AllPhotos extends StatelessWidget {
+  const AllPhotos(this.id, {super.key});
+  final String id;
+  @override
+  Widget build(BuildContext context) {
+    final items = library.where((a) => !gone.contains(a.id) && !hidden.contains(a.id)).toList();
+    final index = items.indexWhere((a) => a.id == id);
+    final cell = (MediaQuery.sizeOf(context).width - 6) / 4;
+    final row = index < 0 ? 0 : index ~/ 4;
+    return CupertinoPageScaffold(
+      navigationBar: const CupertinoNavigationBar(middle: Text('Semua Foto')),
+      child: SafeArea(
+        child: GridView.builder(
+          controller: ScrollController(initialScrollOffset: (row - 2).clamp(0, row) * (cell + 2)),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 4, mainAxisSpacing: 2, crossAxisSpacing: 2),
+          itemCount: items.length,
+          itemBuilder: (context, n) => Press(
+            onTap: () => Navigator.of(context).push(zoomRoute(Viewer(items, n))),
+            child: DecoratedBox(
+              position: DecorationPosition.foreground,
+              decoration: BoxDecoration(
+                  border: n == index ? Border.all(color: CupertinoColors.activeBlue, width: 3) : null),
+              child: hero(items[n], SizedBox.expand(child: thumb(items[n]))),
+            ),
           ),
         ),
       ),

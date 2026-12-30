@@ -16,6 +16,8 @@ Map<String, Set<String>> albums = {};
 List<Map<String, dynamic>> trash = [];
 /// Non-null when another app asked us to pick: 'image', 'video' or '*'.
 String? picking;
+/// Every photo and video, newest first.
+List<AssetEntity> library = [];
 
 Future<void> initStore() async {
   prefs = await SharedPreferences.getInstance();

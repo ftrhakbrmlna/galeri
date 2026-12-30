@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:photo_manager_image_provider/photo_manager_image_provider.dart';
 import 'main.dart';
@@ -115,20 +117,44 @@ class _WallpaperPageState extends State<WallpaperPage> {
   }
 }
 
-class External extends StatelessWidget {
+class External extends StatefulWidget {
   const External(this.uri, {super.key, required this.video});
   final Uri uri;
   final bool video;
   @override
+  State<External> createState() => _ExternalState();
+}
+
+class _ExternalState extends State<External> {
+  late final bytes = files.invokeMethod<Uint8List>('read', widget.uri.toString());
+
+  @override
   Widget build(BuildContext context) => CupertinoPageScaffold(
         backgroundColor: CupertinoColors.black,
         child: SafeArea(
-          child: video
-              ? VideoView(uri: uri)
+          child: widget.video
+              ? VideoView(uri: widget.uri)
               : FutureBuilder(
-                  future: files.invokeMethod<Uint8List>('read', uri.toString()),
+                  future: bytes,
                   builder: (context, s) => s.data != null
-                      ? InteractiveViewer(maxScale: 5, child: Center(child: Image.memory(s.data!)))
+                      ? Stack(fit: StackFit.expand, children: [
+                          GestureDetector(
+                            onVerticalDragEnd: (d) {
+                              if ((d.primaryVelocity ?? 0) > 500) SystemNavigator.pop();
+                            },
+                            child: InteractiveViewer(
+                                panEnabled: false, maxScale: 5, child: Center(child: Image.memory(s.data!))),
+                          ),
+                          Align(
+                            alignment: Alignment.topRight,
+                            child: CupertinoButton(
+                              onPressed: () => SharePlus.instance.share(ShareParams(
+                                  files: [XFile.fromData(s.data!, mimeType: 'image/jpeg')],
+                                  fileNameOverrides: const ['foto.jpg'])),
+                              child: const Icon(CupertinoIcons.share),
+                            ),
+                          ),
+                        ])
                       : Center(
                           child: s.connectionState == ConnectionState.done
                               ? const Text('Gagal membuka foto', style: TextStyle(color: CupertinoColors.white))

@@ -5,6 +5,7 @@ import android.app.WallpaperManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentUris
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,7 +19,9 @@ import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
 import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
@@ -107,6 +110,18 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { result.success(null) }
                     } catch (e: Exception) {
                         runOnUiThread { result.error("wallpaper", e.message, null) }
+                    }
+                }
+                "jpeg" -> thread {
+                    try {
+                        val bitmap = Bitmap.createBitmap(
+                            call.argument<Int>("w")!!, call.argument<Int>("h")!!, Bitmap.Config.ARGB_8888)
+                        bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(call.argument<ByteArray>("rgba")!!))
+                        val out = ByteArrayOutputStream()
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                        runOnUiThread { result.success(out.toByteArray()) }
+                    } catch (e: Throwable) {
+                        runOnUiThread { result.error("jpeg", e.message, null) }
                     }
                 }
                 else -> result.notImplemented()

@@ -7,4 +7,5 @@ Ada: Library per tanggal, cubit kolom, filter, Select + share, menu tekan lama (
 Tahap 2: Sampah (30 hari), album, Disembunyikan (hanya di aplikasi ini), putar video. Uji hapus dulu dengan foto contoh yang punya cadangan.
 
 Tahap 3: Copy, wallpaper, info, cari, dibuka dari aplikasi lain (VIEW, PICK, GET_CONTENT satu item).
-Belum: Edit, Show in All Photos. Belum di-build atau dites.
+Tahap 4: Edit (disimpan sebagai salinan JPEG, sisi terpanjang maks. 3000 px), Show in All Photos.
+Belum: pilih banyak item dari aplikasi lain.
