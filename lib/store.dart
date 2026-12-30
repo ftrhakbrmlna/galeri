@@ -50,7 +50,7 @@ int daysLeft(Map<String, dynamic> e) =>
     30 - DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(e['t'] as int)).inDays;
 
 /// False while the SD card holding this path is removed.
-bool mounted(String path) => Directory(volumeRoot(path)).existsSync();
+bool volumeReady(String path) => Directory(volumeRoot(path)).existsSync();
 
 Future<void> needSdAccess(String path) async {
   if (await files.invokeMethod<bool>('sdNeeded', path) ?? false) {
@@ -96,7 +96,7 @@ Future<void> moveToTrash(AssetEntity a) async {
 
 Future<void> restore(Map<String, dynamic> e) async {
   var to = e['o'] as String;
-  if (!mounted(to)) throw Exception('Kartu SD tidak terpasang');
+  if (!volumeReady(to)) throw Exception('Kartu SD tidak terpasang');
   await needSdAccess(to);
   if (await File(to).exists()) {
     final slash = to.lastIndexOf('/');
@@ -118,7 +118,7 @@ Future<void> restore(Map<String, dynamic> e) async {
 Future<void> purge(Map<String, dynamic> e) async {
   final path = e['p'] as String;
   // A removed card keeps its entry, otherwise the file would be orphaned.
-  if (!mounted(path)) return;
+  if (!volumeReady(path)) return;
   await needSdAccess(path);
   await files.invokeMethod('delete', path);
   trash.remove(e);
