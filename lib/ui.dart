@@ -210,6 +210,11 @@ class _VideoViewState extends State<VideoView> {
                         bufferedColor: Color(0x55FFFFFF),
                         backgroundColor: Color(0x33FFFFFF))),
               ),
+              CupertinoButton(
+                padding: const EdgeInsets.all(8),
+                onPressed: () => p.setPlaybackSpeed(switch (v.playbackSpeed) { 1.0 => 1.5, 1.5 => 2.0, 2.0 => 0.5, _ => 1.0 }),
+                child: Text('${v.playbackSpeed}x', style: const TextStyle(fontSize: 16, color: CupertinoColors.white)),
+              ),
               icon(v.volume == 0 ? CupertinoIcons.speaker_slash_fill : CupertinoIcons.speaker_2_fill,
                   () => p.setVolume(v.volume == 0 ? 1 : 0)),
             ]);

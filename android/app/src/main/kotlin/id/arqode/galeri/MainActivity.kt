@@ -16,6 +16,9 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -233,6 +236,48 @@ class MainActivity : FlutterActivity() {
                     )?.use { while (it.moveToNext()) rows.add(listOf(it.getString(0), it.getLong(1), it.getString(2))) }
                     runOnUiThread { result.success(rows) }
                 }
+                "ocr" -> try {
+                    val reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                    reader.process(InputImage.fromFilePath(this, mediaUri(call.arguments as String, false)))
+                        .addOnSuccessListener { result.success(it.text) }
+                        .addOnFailureListener { result.error("ocr", it.message, null) }
+                        .addOnCompleteListener { reader.close() }
+                } catch (e: Throwable) {
+                    result.error("ocr", e.message, null)
+                }
+                "mute" -> thread {
+                    try {
+                        val path = cleanedVideo(call.arguments as String, false).path
+                        runOnUiThread { result.success(path) }
+                    } catch (e: Throwable) {
+                        runOnUiThread { result.error("mute", e.message, null) }
+                    }
+                }
+                "setDate" -> thread {
+                    try {
+                        val time = call.argument<Number>("time")!!.toLong()
+                        val path = contentResolver.query(
+                            mediaUri(call.argument<String>("id")!!, false),
+                            arrayOf(MediaStore.MediaColumns.DATA), null, null, null
+                        )!!.use {
+                            check(it.moveToFirst()) { "File tidak ditemukan" }
+                            it.getString(0)
+                        }
+                        val stamp = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US)
+                            .format(java.util.Date(time))
+                        val exif = android.media.ExifInterface(path)
+                        exif.setAttribute(android.media.ExifInterface.TAG_DATETIME_ORIGINAL, stamp)
+                        exif.setAttribute(android.media.ExifInterface.TAG_DATETIME, stamp)
+                        exif.saveAttributes()
+                        // MediaStore infers the time zone from this.
+                        check(File(path).setLastModified(time)) { "Tanggal file tidak bisa diubah" }
+                        MediaScannerConnection.scanFile(this, arrayOf(path), null) { _, _ ->
+                            runOnUiThread { result.success(null) }
+                        }
+                    } catch (e: Throwable) {
+                        runOnUiThread { result.error("setDate", e.message, null) }
+                    }
+                }
                 "apps" -> thread {
                     val intent = sendIntent(call.argument<Boolean>("multiple")!!, call.argument<String>("mime")!!)
                     val apps = packageManager.queryIntentActivities(intent, 0)
@@ -421,9 +466,9 @@ class MainActivity : FlutterActivity() {
     private fun cleaned(id: String): File = jpegCopy(id, 8192, 95, File(cacheDir, "clean/foto_$id.jpg"))
 
     // Copies audio and video samples into a new file without re-encoding; the location stays behind.
-    private fun cleanedVideo(id: String): File {
+    private fun cleanedVideo(id: String, audio: Boolean = true): File {
         val uri = mediaUri(id, true)
-        val out = File(cacheDir, "clean/video_$id.mp4")
+        val out = File(cacheDir, "clean/video_${audio}_$id.mp4")
         out.parentFile?.mkdirs()
         // Old copies are large, so drop those older than a day.
         out.parentFile?.listFiles()
@@ -449,7 +494,7 @@ class MainActivity : FlutterActivity() {
                 val format = extractor.getTrackFormat(i)
                 val mime = format.getString(MediaFormat.KEY_MIME)!!
                 // Other tracks are metadata, which can hold GPS data.
-                if (!mime.startsWith("video/") && !mime.startsWith("audio/")) continue
+                if (!mime.startsWith("video/") && !(audio && mime.startsWith("audio/"))) continue
                 tracks[i] = mux.addTrack(format)
                 extractor.selectTrack(i)
                 if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {

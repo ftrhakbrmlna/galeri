@@ -14,6 +14,7 @@ final themeMode = ValueNotifier(0); // 0 system, 1 light, 2 dark
 final reload = ValueNotifier(0);
 final gone = <String>{};
 Set<String> hidden = {};
+Map<String, String> captions = {};
 Map<String, Set<String>> albums = {};
 List<Map<String, dynamic>> trash = [];
 /// Non-null when another app asked us to pick: 'image', 'video' or '*'.
@@ -26,6 +27,7 @@ Future<void> initStore() async {
   themeMode.value = prefs.getInt('theme') ?? 0;
   favorites.value = (prefs.getStringList('fav') ?? []).toSet();
   hidden = (prefs.getStringList('hidden') ?? []).toSet();
+  captions = (jsonDecode(prefs.getString('captions') ?? '{}') as Map<String, dynamic>).cast<String, String>();
   albums = (jsonDecode(prefs.getString('albums') ?? '{}') as Map<String, dynamic>)
       .map((k, v) => MapEntry(k, (v as List).cast<String>().toSet()));
   trash = (jsonDecode(prefs.getString('trash') ?? '[]') as List).cast<Map<String, dynamic>>();
@@ -45,6 +47,7 @@ Future<void> save() async {
   await prefs.setStringList('fav', favorites.value.toList());
   await prefs.setStringList('hidden', hidden.toList());
   await prefs.setString('albums', jsonEncode(albums.map((k, v) => MapEntry(k, v.toList()))));
+  await prefs.setString('captions', jsonEncode(captions));
   await prefs.setString('trash', jsonEncode(trash));
   changed.value++;
 }
@@ -75,6 +78,7 @@ Future<void> moveToTrash(AssetEntity a) async {
     't': now,
     'video': a.type == AssetType.video,
     'fav': favorites.value.contains(a.id),
+    'cap': captions[a.id],
     'hidden': hidden.contains(a.id),
     'albums': [for (final m in albums.entries) if (m.value.contains(a.id)) m.key],
   };
@@ -110,6 +114,7 @@ Future<void> restore(Map<String, dynamic> e) async {
   if (id != null) {
     if (e['fav'] == true) favorites.value = {...favorites.value, id};
     if (e['hidden'] == true) hidden.add(id);
+    if (e['cap'] != null) captions[id] = e['cap'] as String;
     for (final name in (e['albums'] as List)) {
       albums[name]?.add(id);
     }
@@ -146,6 +151,7 @@ Future<String> backupJson() async {
     'hidden': of(hidden),
     'albums': albums.map((k, v) => MapEntry(k, of(v))),
     'trash': trash,
+    'captions': {for (final c in captions.entries) if (path[c.key] != null) path[c.key]!: c.value},
     'settings': {
       for (final k in ['theme', 'cols', 'slide', 'mute', 'confirm'])
         if (prefs.get(k) != null) k: prefs.get(k),
@@ -162,6 +168,9 @@ Future<void> restoreBackup(String text) async {
   favorites.value = {...favorites.value, ...of(data['fav'])};
   hidden.addAll(of(data['hidden']));
   (data['albums'] as Map<String, dynamic>).forEach((k, v) => (albums[k] ??= {}).addAll(of(v)));
+  for (final c in (data['captions'] as Map<String, dynamic>? ?? {}).entries) {
+    if (id[c.key] != null) captions[id[c.key]!] = c.value as String;
+  }
   final known = trash.map((e) => e['p']).toSet();
   // Only files inside a bin are accepted, so an edited backup cannot delete other files.
   trash.addAll((data['trash'] as List).cast<Map<String, dynamic>>().where((e) {

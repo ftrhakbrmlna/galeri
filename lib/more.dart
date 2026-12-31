@@ -19,7 +19,7 @@ Future<void> info(BuildContext context, AssetEntity a) => report(context, () asy
         size = '${(await File(path!).length() / 1048576).toStringAsFixed(2)} MB';
       } catch (_) {}
       if (!context.mounted) return;
-      await choose(context, '${a.title}\n${a.createDateTime}\n${a.width} x ${a.height}, $size\n${path ?? ''}',
+      await choose(context, '${a.title}\n${a.createDateTime}\n${a.width} x ${a.height}, $size\n${path ?? ''}\n${captions[a.id] ?? ''}',
           const <String, bool>{});
     });
 
@@ -74,7 +74,7 @@ class _SearchPageState extends State<SearchPage> {
     if (to != null && day.isAfter(to!)) return false;
     if (q.isEmpty || dateMatch(d, q) == true) return true;
     final names = albums.entries.where((e) => e.value.contains(a.id)).map((e) => e.key).join(' ');
-    return '${a.title} ${a.relativePath} $names'.toLowerCase().contains(q);
+    return '${a.title} ${a.relativePath} $names ${captions[a.id] ?? ''}'.toLowerCase().contains(q);
   }
 
   Future<void> pick(bool start) async {

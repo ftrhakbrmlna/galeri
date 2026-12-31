@@ -5,6 +5,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'detail.dart';
+import 'color.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'edit_model.dart';
@@ -57,16 +59,92 @@ class _EditPageState extends State<EditPage> {
   }
 
   ui.Image? detailed;
-  String detailKey = '0.0 0.0 0.0 0.0';
+  late String detailKey = wanted;
   bool working = false;
 
-  String get wanted => '${e.hi} ${e.lo} ${e.sharp} ${e.def}';
-  bool get hasDetail => e.hi != 0 || e.lo != 0 || e.sharp != 0 || e.def != 0;
+  String get wanted => '${e.hi} ${e.lo} ${e.sharp} ${e.def} ${e.mix} ${e.point} ${e.ph} ${e.ps} ${e.pl}';
+  Float32List? get table => colorTable(e.mix, e.point, e.ph, e.ps, e.pl);
+  bool get hasDetail => e.hi != 0 || e.lo != 0 || e.sharp != 0 || e.def != 0 || table != null;
+
+  int band = 0;
+  bool pointTab = false;
+  final shot = GlobalKey();
+
+  // Reads the colour under the finger from what is on screen.
+  Future<void> pickColor(Offset at) async {
+    final box = shot.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final picture = await box.toImage();
+    final data = await picture.toByteData(format: ui.ImageByteFormat.rawRgba);
+    final x = at.dx.round().clamp(0, picture.width - 1), y = at.dy.round().clamp(0, picture.height - 1);
+    final i = (y * picture.width + x) * 4;
+    picture.dispose();
+    final hue = hueOf(data!.getUint8(i) / 255, data.getUint8(i + 1) / 255, data.getUint8(i + 2) / 255);
+    if (mounted) change(e.copy(point: hue.round() % 360, ph: 0, ps: 0, pl: 0));
+  }
+
+  Widget colorSlider(String label, double value, Edit Function(double) next) => SizedBox(
+        height: 32,
+        child: Row(children: [
+          SizedBox(width: 104, child: Text(label, style: const TextStyle(fontSize: 14))),
+          Expanded(
+            child: CupertinoSlider(
+                value: value,
+                min: -1,
+                max: 1,
+                onChangeStart: (_) => remember(),
+                onChanged: (v) => setState(() => e = next(v))),
+          ),
+        ]),
+      );
+
+  List<double> mixed(int channel, double v) => [...e.mix]..[band * 3 + channel] = v;
+
+  Widget dot(Color color, bool on) => Container(
+        width: 28,
+        height: 28,
+        margin: const EdgeInsets.symmetric(horizontal: 5),
+        decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+            border: Border.all(color: on ? CupertinoColors.white : const Color(0x00000000), width: 3)),
+      );
+
+  Widget colors() => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          CupertinoSlidingSegmentedControl<bool>(
+            groupValue: pointTab,
+            onValueChanged: (v) => setState(() => pointTab = v!),
+            children: const {false: Text('Pencampur'), true: Text('Titik Warna')},
+          ),
+          const SizedBox(height: 6),
+          if (!pointTab) ...[
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              for (var i = 0; i < 8; i++)
+                GestureDetector(
+                  onTap: () => setState(() => band = i),
+                  child: dot(HSLColor.fromAHSL(1, bandHues[i].toDouble(), .85, .55).toColor(), i == band),
+                ),
+            ]),
+            colorSlider('Rona', e.mix[band * 3], (v) => e.copy(mix: mixed(0, v))),
+            colorSlider('Saturasi', e.mix[band * 3 + 1], (v) => e.copy(mix: mixed(1, v))),
+            colorSlider('Luminans', e.mix[band * 3 + 2], (v) => e.copy(mix: mixed(2, v))),
+          ] else if (e.point == null)
+            const Text('Ketuk warna pada foto')
+          else ...[
+            dot(HSLColor.fromAHSL(1, e.point!.toDouble(), .85, .55).toColor(), true),
+            colorSlider('Rona', e.ph, (v) => e.copy(ph: v)),
+            colorSlider('Saturasi', e.ps, (v) => e.copy(ps: v)),
+            colorSlider('Luminans', e.pl, (v) => e.copy(pl: v)),
+          ],
+        ]),
+      );
 
   Future<ui.Image> applyDetail(ui.Image src, int maxSide) async {
     final k = min(1.0, maxSide / max(src.width, src.height));
     final w = (src.width * k).round(), h = (src.height * k).round();
     final values = (e.hi, e.lo, e.sharp, e.def);
+    final colorsTable = table;
     final recorder = ui.PictureRecorder();
     Canvas(recorder).drawImageRect(src, Offset.zero & Size(src.width.toDouble(), src.height.toDouble()),
         Offset.zero & Size(w.toDouble(), h.toDouble()), Paint()..filterQuality = FilterQuality.medium);
@@ -75,7 +153,8 @@ class _EditPageState extends State<EditPage> {
     picture.dispose();
     final data = await scaled.toByteData(format: ui.ImageByteFormat.rawRgba);
     scaled.dispose();
-    final out = await compute(detail, (data!.buffer.asUint8List(), w, h, values.$1, values.$2, values.$3, values.$4));
+    final out = await compute(
+        process, ((data!.buffer.asUint8List(), w, h, values.$1, values.$2, values.$3, values.$4), colorsTable));
     final done = Completer<ui.Image>();
     ui.decodeImageFromPixels(out, w, h, ui.PixelFormat.rgba8888, done.complete);
     return done.future;
@@ -226,6 +305,7 @@ class _EditPageState extends State<EditPage> {
       if (mode == 2) {
         // The new photo takes over favorite and albums; the original goes to the bin, not to oblivion.
         if (favorites.value.contains(a.id)) favorites.value = {...favorites.value, saved.id};
+        if (captions[a.id] != null) captions[saved.id] = captions[a.id]!;
         for (final ids in albums.values) {
           if (ids.contains(a.id)) ids.add(saved.id);
         }
@@ -305,7 +385,10 @@ class _EditPageState extends State<EditPage> {
                 l.angle = baseAngle + d.rotation;
               }),
       onScaleEnd: !active || !lassoOn ? null : (_) => cutLasso(),
-      child: CustomPaint(foregroundPainter: LayerPainter(layers, active ? selected : null, lasso), child: child),
+      onTapUp: mode == 4 && pointTab ? (d) => pickColor(d.localPosition) : null,
+      child: CustomPaint(
+          foregroundPainter: LayerPainter(layers, active ? selected : null, lasso),
+          child: RepaintBoundary(key: shot, child: child)),
     );
   }
 
@@ -698,6 +781,7 @@ class _EditPageState extends State<EditPage> {
       ('Filter', CupertinoIcons.color_filter),
       ('Potong', CupertinoIcons.crop_rotate),
       ('Teks', CupertinoIcons.textformat),
+      ('Warna', CupertinoIcons.eyedropper_halffull),
     ];
     return CupertinoTheme(
       data: CupertinoTheme.of(context).copyWith(brightness: Brightness.dark),
@@ -756,7 +840,7 @@ class _EditPageState extends State<EditPage> {
                     child: AnimatedSwitcher(
                       duration: const Duration(milliseconds: 200),
                       child: KeyedSubtree(
-                          key: ValueKey(mode), child: [adjust(), filters(img), crop(), decorate()][mode]),
+                          key: ValueKey(mode), child: [adjust(), filters(img), crop(), decorate(), colors()][mode]),
                     ),
                   ),
                   Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [

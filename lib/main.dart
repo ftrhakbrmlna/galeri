@@ -19,6 +19,9 @@ import 'trim.dart';
 import 'duplicates.dart';
 import 'sharesheet.dart';
 import 'settings.dart';
+import 'timeline.dart';
+import 'extras.dart';
+import 'cleaner.dart';
 import 'collage.dart';
 import 'package:flutter/services.dart';
 
@@ -322,6 +325,31 @@ class _HomeState extends State<Home> {
             trailing: const CupertinoListTileChevron(),
             onTap: () => Navigator.of(context).push(FastRoute<void>(builder: (_) => const PickPage())),
           ),
+          CupertinoListTile(
+            leading: const Icon(CupertinoIcons.sparkles),
+            title: const Text('Kenangan'),
+            trailing: const CupertinoListTileChevron(),
+            onTap: () => Navigator.of(context).push(FastRoute<void>(builder: (_) {
+              final found = memories(all.where((a) => !gone.contains(a.id) && !hidden.contains(a.id)).toList());
+              return CupertinoPageScaffold(
+                child: CustomScrollView(slivers: [
+                  const CupertinoSliverNavigationBar(largeTitle: Text('Kenangan')),
+                  if (found.isEmpty)
+                    const SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: EmptyState(CupertinoIcons.sparkles, 'Belum ada kenangan untuk hari ini'))
+                  else
+                    PeriodCards(found),
+                ]),
+              );
+            })),
+          ),
+          CupertinoListTile(
+            leading: const Icon(CupertinoIcons.chart_pie),
+            title: const Text('Pembersih Penyimpanan'),
+            trailing: const CupertinoListTileChevron(),
+            onTap: () => Navigator.of(context).push(FastRoute<void>(builder: (_) => const CleanerPage())),
+          ),
           row('Favorit', CupertinoIcons.heart, () async => all.where((a) => favorites.value.contains(a.id)).toList()),
           row('Video', CupertinoIcons.videocam, () async => all.where((a) => a.type == AssetType.video).toList()),
           row('Disembunyikan', CupertinoIcons.eye_slash, () async => all.where((a) => hidden.contains(a.id)).toList(), secret: true),
@@ -364,7 +392,7 @@ class Gallery extends StatefulWidget {
 }
 
 class _GalleryState extends State<Gallery> {
-  int cols = prefs.getInt('cols') ?? 4, filter = 0;
+  int cols = prefs.getInt('cols') ?? 4, filter = 0, period = 2; // 0 years, 1 months, 2 all
   final pointers = <int, Offset>{};
   double? start;
   Set<String>? picked;
@@ -509,6 +537,14 @@ class _GalleryState extends State<Gallery> {
                     if (picked != null && picked!.isNotEmpty) ...[
                       CupertinoButton(
                         padding: const EdgeInsets.only(left: 12),
+                        onPressed: () async {
+                          await bulk(this.context, picked!.toList(), widget.secret);
+                          if (mounted) setState(() => picked = null);
+                        },
+                        child: const Icon(CupertinoIcons.ellipsis_circle),
+                      ),
+                      CupertinoButton(
+                        padding: const EdgeInsets.only(left: 12),
                         onPressed: () => addToAlbum(this.context, picked!),
                         child: const Icon(CupertinoIcons.add_circled),
                       ),
@@ -536,6 +572,14 @@ class _GalleryState extends State<Gallery> {
                     padding: const EdgeInsets.all(12),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       Text('${items.length} item'),
+                      if (widget.filters) ...[
+                        CupertinoSlidingSegmentedControl<int>(
+                          groupValue: period,
+                          onValueChanged: (v) => setState(() => period = v!),
+                          children: const {0: Text('Tahun'), 1: Text('Bulan'), 2: Text('Semua')},
+                        ),
+                        const SizedBox(height: 8),
+                      ],
                       if (widget.filters)
                         CupertinoSlidingSegmentedControl<int>(
                           groupValue: filter,
@@ -554,7 +598,11 @@ class _GalleryState extends State<Gallery> {
                     child: EmptyState(CupertinoIcons.photo_on_rectangle,
                         widget.empty ?? (widget.album != null ? 'Album kosong' : 'Belum ada foto')),
                   ),
-                for (final group in groupByDay(items, (a) => a.createDateTime)) ...[
+                if (widget.filters && period < 2) PeriodCards(periods(items, byMonth: period == 1)),
+                if (widget.filters && period == 2 && filter == 0 && picked == null && picking == null)
+                  PeriodCards(memories(items)),
+                for (final group in groupByDay(
+                    widget.filters && period < 2 ? <AssetEntity>[] : items, (a) => a.createDateTime)) ...[
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
@@ -701,6 +749,7 @@ Future<void> menu(BuildContext context, AssetEntity a, String? album, Alignment 
                       hidden.remove(a.id) || hidden.add(a.id);
                       save();
                     }),
+                    item('Lainnya', CupertinoIcons.ellipsis, () => extras(context, a)),
                     item('Delete', CupertinoIcons.trash, () => delete(context, [a]), CupertinoColors.destructiveRed),
                   ]),
                 ))),
