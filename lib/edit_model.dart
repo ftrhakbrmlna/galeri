@@ -13,16 +13,18 @@ const presets = [
 ];
 
 class Edit {
-  const Edit({this.turns = 0, this.flip = false, this.b = 0, this.c = 1, this.s = 1, this.filter = 0, this.angle = 0, this.x = 0, this.w = 0, this.n = 0,
+  const Edit({this.turns = 0, this.flip = false, this.b = 0, this.c = 1, this.s = 1, this.filter = 0, this.hi = 0, this.lo = 0, this.sharp = 0, this.def = 0, this.angle = 0, this.x = 0, this.w = 0, this.n = 0,
       this.crop = const Rect.fromLTWH(0, 0, 1, 1)});
   final int turns, filter;
   final bool flip;
   final double b, c, s;
   final double angle; // straighten, degrees
+  final double hi, lo, sharp, def; // highlights, shadows, sharpness, definition
   final double x, w, n; // exposure, warmth, tint: -1..1
   final Rect crop;
 
-  Edit copy({int? turns, bool? flip, double? b, double? c, double? s, int? filter, Rect? crop, double? angle, double? x, double? w, double? n}) => Edit(
+  Edit copy({int? turns, bool? flip, double? b, double? c, double? s, int? filter, Rect? crop, double? hi, double? lo, double? sharp, double? def, double? angle, double? x, double? w, double? n}) => Edit(
+      hi: hi ?? this.hi, lo: lo ?? this.lo, sharp: sharp ?? this.sharp, def: def ?? this.def,
       angle: angle ?? this.angle, x: x ?? this.x, w: w ?? this.w, n: n ?? this.n,
       turns: turns ?? this.turns, flip: flip ?? this.flip, b: b ?? this.b, c: c ?? this.c, s: s ?? this.s,
       filter: filter ?? this.filter, crop: crop ?? this.crop);

@@ -1,5 +1,7 @@
 import 'package:flutter/cupertino.dart';
+import 'package:photo_manager/photo_manager.dart';
 import 'states.dart';
+import 'ui.dart';
 import 'store.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -69,6 +71,56 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
+          CupertinoListSection.insetGrouped(header: const Text('Pemutaran'), children: [
+            CupertinoListTile(
+              title: const Text('Video tanpa suara'),
+              trailing: CupertinoSwitch(
+                value: prefs.getBool('mute') ?? false,
+                onChanged: (v) async {
+                  await prefs.setBool('mute', v);
+                  if (mounted) setState(() {});
+                },
+              ),
+            ),
+            CupertinoListTile(
+              title: const Text('Durasi slideshow'),
+              additionalInfo: Text('${prefs.getInt('slide') ?? 3} dtk'),
+              onTap: () async {
+                final v = await choose(context, 'Durasi slideshow', {for (final s in [2, 3, 5, 10]) '$s detik': s});
+                if (v == null) return;
+                await prefs.setInt('slide', v);
+                if (mounted) setState(() {});
+              },
+            ),
+          ]),
+          CupertinoListSection.insetGrouped(header: const Text('Sampah'), children: [
+            CupertinoListTile(
+              title: const Text('Tanya sebelum menghapus'),
+              trailing: CupertinoSwitch(
+                value: prefs.getBool('confirm') ?? true,
+                onChanged: (v) async {
+                  await prefs.setBool('confirm', v);
+                  if (mounted) setState(() {});
+                },
+              ),
+            ),
+          ]),
+          CupertinoListSection.insetGrouped(header: const Text('Penyimpanan'), children: [
+            CupertinoListTile(
+                title: const Text('Foto'),
+                additionalInfo: Text('${library.where((a) => a.type == AssetType.image).length}')),
+            CupertinoListTile(
+                title: const Text('Video'),
+                additionalInfo: Text('${library.where((a) => a.type == AssetType.video).length}')),
+            CupertinoListTile(
+              title: const Text('Bersihkan cache gambar'),
+              onTap: () async {
+                PaintingBinding.instance.imageCache.clear();
+                await PhotoManager.clearFileCache();
+                if (context.mounted) await choose(context, 'Cache dibersihkan', const <String, bool>{});
+              },
+            ),
+          ]),
           CupertinoListSection.insetGrouped(header: const Text('Izin'), children: [
             CupertinoListTile(
               title: const Text('Akses semua file'),

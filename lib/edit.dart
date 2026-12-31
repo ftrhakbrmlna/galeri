@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
+import 'detail.dart';
 import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'edit_model.dart';
@@ -25,6 +28,49 @@ class _EditPageState extends State<EditPage> {
   bool saving = false;
   int? corner;
   final layers = <Sticker>[];
+  ui.Image? detailed;
+  String detailKey = '0.0 0.0 0.0 0.0';
+  bool working = false;
+
+  String get wanted => '${e.hi} ${e.lo} ${e.sharp} ${e.def}';
+  bool get hasDetail => e.hi != 0 || e.lo != 0 || e.sharp != 0 || e.def != 0;
+
+  Future<ui.Image> applyDetail(ui.Image src, int maxSide) async {
+    final k = min(1.0, maxSide / max(src.width, src.height));
+    final w = (src.width * k).round(), h = (src.height * k).round();
+    final values = (e.hi, e.lo, e.sharp, e.def);
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawImageRect(src, Offset.zero & Size(src.width.toDouble(), src.height.toDouble()),
+        Offset.zero & Size(w.toDouble(), h.toDouble()), Paint()..filterQuality = FilterQuality.medium);
+    final picture = recorder.endRecording();
+    final scaled = await picture.toImage(w, h);
+    picture.dispose();
+    final data = await scaled.toByteData(format: ui.ImageByteFormat.rawRgba);
+    scaled.dispose();
+    final out = await compute(detail, (data!.buffer.asUint8List(), w, h, values.$1, values.$2, values.$3, values.$4));
+    final done = Completer<ui.Image>();
+    ui.decodeImageFromPixels(out, w, h, ui.PixelFormat.rgba8888, done.complete);
+    return done.future;
+  }
+
+  // Preview of the pixel adjustments on a smaller copy; runs again if the sliders moved meanwhile.
+  Future<void> refresh() async {
+    if (working) return;
+    working = true;
+    await Future<void>.delayed(Duration.zero);
+    if (!mounted) return;
+    final key = wanted;
+    final next = hasDetail ? await applyDetail(image!, 1000) : null;
+    working = false;
+    if (!mounted) return next?.dispose();
+    final old = detailed;
+    setState(() {
+      detailed = next;
+      detailKey = key;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => old?.dispose());
+  }
+
   Sticker? selected;
   List<Offset> lasso = [];
   bool lassoOn = false;
@@ -58,6 +104,7 @@ class _EditPageState extends State<EditPage> {
   void dispose() {
     image?.dispose();
     toolScroll.dispose();
+    detailed?.dispose();
     for (final l in layers) {
       l.image?.dispose();
     }
@@ -95,7 +142,8 @@ class _EditPageState extends State<EditPage> {
   }
 
   Future<ui.Image> render({bool withLayers = false}) async {
-    final img = image!;
+    final processed = hasDetail ? await applyDetail(image!, 3000) : null;
+    final img = processed ?? image!;
     final side = e.turns.isOdd;
     final rw = (side ? img.height : img.width).toDouble(), rh = (side ? img.width : img.height).toDouble();
     final w = max(1, (e.crop.width * rw).round()), h = max(1, (e.crop.height * rh).round());
@@ -117,10 +165,18 @@ class _EditPageState extends State<EditPage> {
     final picture = recorder.endRecording();
     final out = await picture.toImage(w, h);
     picture.dispose();
+    processed?.dispose();
     return out;
   }
 
   Future<void> save() async {
+    final mode = await choose(context, 'Simpan foto', {'Simpan sebagai salinan': 1, 'Simpan (ganti foto asli)': 2});
+    if (mode == null || !mounted) return;
+    if (mode == 2 && !(await files.invokeMethod<bool>('allowed') ?? false)) {
+      await files.invokeMethod('request');
+      return;
+    }
+    if (!mounted) return;
     setState(() => saving = true);
     await report(context, () async {
       final out = await render(withLayers: true);
@@ -128,8 +184,20 @@ class _EditPageState extends State<EditPage> {
       final jpeg = await files.invokeMethod<Uint8List>(
           'jpeg', {'rgba': data!.buffer.asUint8List(), 'w': out.width, 'h': out.height});
       out.dispose();
-      // Always a new file; the original is never touched.
-      await PhotoManager.editor.saveImage(jpeg!, filename: 'edit_${DateTime.now().millisecondsSinceEpoch}.jpg');
+      final a = widget.asset;
+      final folder = a.relativePath;
+      final base = (a.title ?? 'foto').replaceAll(RegExp(r'\.[^.]*$'), '');
+      final saved = await PhotoManager.editor.saveImage(jpeg!,
+          filename: mode == 2 ? '$base.jpg' : 'edit_${DateTime.now().millisecondsSinceEpoch}.jpg',
+          relativePath: folder == null || folder.startsWith('/') ? null : folder);
+      if (mode == 2) {
+        // The new photo takes over favorite and albums; the original goes to the bin, not to oblivion.
+        if (favorites.value.contains(a.id)) favorites.value = {...favorites.value, saved.id};
+        for (final ids in albums.values) {
+          if (ids.contains(a.id)) ids.add(saved.id);
+        }
+        await moveToTrash(a);
+      }
       reload.value++;
       if (mounted) Navigator.pop(context);
     });
@@ -382,24 +450,32 @@ class _EditPageState extends State<EditPage> {
 
   static const tools = [
     ('Otomatis', CupertinoIcons.wand_stars),
-    ('Eksposur', CupertinoIcons.plus_slash_minus),
-    ('Kecerahan', CupertinoIcons.sun_max),
+    ('Pencahayaan', CupertinoIcons.plus_slash_minus),
+    ('Sorotan', CupertinoIcons.sun_max_fill),
+    ('Bayangan', CupertinoIcons.moon_fill),
     ('Kontras', CupertinoIcons.circle_lefthalf_fill),
+    ('Kecerahan', CupertinoIcons.sun_max),
     ('Saturasi', CupertinoIcons.drop),
     ('Kehangatan', CupertinoIcons.thermometer),
-    ('Tint', CupertinoIcons.eyedropper),
+    ('Semburat', CupertinoIcons.eyedropper),
+    ('Ketajaman', CupertinoIcons.triangle),
+    ('Definisi', CupertinoIcons.circle_grid_hex),
   ];
 
   /// -1..1 position of an adjustment (tool 0 is Auto and has none).
-  double value(int t) => [0.0, e.x, e.b / .3, (e.c - 1) / .5, e.s - 1, e.w, e.n][t];
+  double value(int t) => [0.0, e.x, e.hi, e.lo, (e.c - 1) / .5, e.b / .3, e.s - 1, e.w, e.n, e.sharp, e.def][t];
   Edit withValue(double v) => [
         e,
         e.copy(x: v),
-        e.copy(b: v * .3),
+        e.copy(hi: v),
+        e.copy(lo: v),
         e.copy(c: 1 + v * .5),
+        e.copy(b: v * .3),
         e.copy(s: 1 + v),
         e.copy(w: v),
         e.copy(n: v),
+        e.copy(sharp: v),
+        e.copy(def: v),
       ][tool];
 
   /// Exposure from the average brightness of a tiny copy, plus a mild lift.
@@ -529,6 +605,7 @@ class _EditPageState extends State<EditPage> {
   @override
   Widget build(BuildContext context) {
     final img = image;
+    if (img != null && wanted != detailKey) refresh();
     const tabs = [
       ('Sesuaikan', CupertinoIcons.timer),
       ('Filter', CupertinoIcons.color_filter),
@@ -575,7 +652,7 @@ class _EditPageState extends State<EditPage> {
                 else ...[
                   Expanded(
                     child: Stack(alignment: Alignment.bottomCenter, children: [
-                      Padding(padding: const EdgeInsets.all(12), child: preview(img)),
+                      Padding(padding: const EdgeInsets.all(12), child: preview(detailed ?? img)),
                       if (mode == 0)
                         Container(
                           margin: const EdgeInsets.only(bottom: 20),

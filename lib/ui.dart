@@ -62,7 +62,10 @@ Future<void> delete(BuildContext context, List<AssetEntity> items) async {
     return;
   }
   if (!context.mounted) return;
-  if (await choose(context, 'Pindahkan ${items.length} item ke Sampah?', {'Pindahkan': true}) != true) return;
+  if ((prefs.getBool('confirm') ?? true) &&
+      await choose(context, 'Pindahkan ${items.length} item ke Sampah?', {'Pindahkan': true}) != true) {
+    return;
+  }
   if (!context.mounted) return;
   await report(context, () async {
     for (final a in items) {
@@ -159,6 +162,7 @@ class _VideoViewState extends State<VideoView> {
       return;
     }
     if (!mounted) return p.dispose();
+    if (prefs.getBool('mute') ?? false) await p.setVolume(0);
     setState(() => player = p);
     await p.play();
   }

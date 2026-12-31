@@ -15,7 +15,7 @@ class Slideshow extends StatefulWidget {
 }
 
 class _SlideshowState extends State<Slideshow> {
-  int i = 0, seconds = 3;
+  int i = 0, seconds = prefs.getInt('slide') ?? 3;
   bool repeat = true, playing = true, controls = true;
   Timer? timer;
 
