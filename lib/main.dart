@@ -3,7 +3,6 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/rendering.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:photo_manager_image_provider/photo_manager_image_provider.dart';
-import 'package:share_plus/share_plus.dart';
 import 'group.dart';
 import 'store.dart';
 import 'ui.dart';
@@ -18,6 +17,7 @@ import 'package:flutter/gestures.dart';
 import 'slideshow.dart';
 import 'trim.dart';
 import 'duplicates.dart';
+import 'sharesheet.dart';
 import 'package:flutter/services.dart';
 
 final screen = GlobalKey();
@@ -31,6 +31,7 @@ Future<void> main() async {
   runApp(CupertinoApp(
     debugShowCheckedModeBanner: false,
     title: 'Kala',
+    navigatorKey: navigator,
     theme: CupertinoThemeData(
       textTheme: CupertinoTextThemeData(
         textStyle: t,
@@ -53,13 +54,13 @@ void toggleFav(String id) {
   save();
 }
 
+final navigator = GlobalKey<NavigatorState>();
+
 Future<void> share(Iterable<AssetEntity> items) async {
-  final files = <XFile>[];
-  for (final a in items) {
-    final f = await a.originFile;
-    if (f != null) files.add(XFile(f.path));
-  }
-  if (files.isNotEmpty) await SharePlus.instance.share(ShareParams(files: files));
+  final list = items.toList();
+  if (list.isEmpty) return;
+  await showCupertinoModalPopup<void>(
+      context: navigator.currentState!.overlay!.context, builder: (_) => ShareSheet(list));
 }
 
 class Home extends StatefulWidget {

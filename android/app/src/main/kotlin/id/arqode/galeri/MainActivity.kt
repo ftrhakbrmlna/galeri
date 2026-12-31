@@ -5,6 +5,12 @@ import android.app.WallpaperManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentUris
+import android.content.ContentValues
+import android.graphics.Canvas
+import android.graphics.ImageDecoder
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.pdf.PdfDocument
 import android.media.MediaMetadataRetriever
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
@@ -209,6 +215,53 @@ class MainActivity : FlutterActivity() {
                     )?.use { while (it.moveToNext()) rows.add(listOf(it.getString(0), it.getLong(1), it.getString(2))) }
                     runOnUiThread { result.success(rows) }
                 }
+                "apps" -> thread {
+                    val intent = sendIntent(call.argument<Boolean>("multiple")!!, call.argument<String>("mime")!!)
+                    val apps = packageManager.queryIntentActivities(intent, 0)
+                        .filter { it.activityInfo.packageName != packageName }
+                        .map {
+                            val icon = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+                            val drawable = it.loadIcon(packageManager)
+                            drawable.setBounds(0, 0, 96, 96)
+                            drawable.draw(Canvas(icon))
+                            val out = ByteArrayOutputStream()
+                            icon.compress(Bitmap.CompressFormat.PNG, 100, out)
+                            mapOf(
+                                "label" to it.loadLabel(packageManager).toString(),
+                                "pkg" to it.activityInfo.packageName,
+                                "name" to it.activityInfo.name,
+                                "icon" to out.toByteArray()
+                            )
+                        }
+                    runOnUiThread { result.success(apps) }
+                }
+                "send" -> {
+                    try {
+                        val ids = call.argument<List<String>>("ids")!!
+                        val videos = call.argument<List<Boolean>>("videos")!!
+                        val uris = ArrayList(ids.indices.map { mediaUri(ids[it], videos[it]) })
+                        val intent = sendIntent(uris.size > 1, call.argument<String>("mime")!!)
+                            .setClassName(call.argument<String>("pkg")!!, call.argument<String>("name")!!)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        if (uris.size > 1) intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                        else intent.putExtra(Intent.EXTRA_STREAM, uris[0])
+                        val clip = ClipData.newUri(contentResolver, "media", uris[0])
+                        uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+                        intent.clipData = clip
+                        startActivity(intent)
+                        result.success(null)
+                    } catch (e: Exception) {
+                        result.error("send", e.message, null)
+                    }
+                }
+                "pdf" -> thread {
+                    try {
+                        val name = savePdf((call.arguments as List<*>).map { it as String })
+                        runOnUiThread { result.success(name) }
+                    } catch (e: Throwable) {
+                        runOnUiThread { result.error("pdf", e.message, null) }
+                    }
+                }
                 else -> result.notImplemented()
             }
         }
@@ -220,6 +273,49 @@ class MainActivity : FlutterActivity() {
         if (requestCode == 2 && resultCode == RESULT_OK && uri != null) {
             contentResolver.takePersistableUriPermission(
                 uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+    }
+
+    private fun sendIntent(multiple: Boolean, mime: String) =
+        Intent(if (multiple) Intent.ACTION_SEND_MULTIPLE else Intent.ACTION_SEND).setType(mime)
+
+    // One photo per A4 page, saved to Download.
+    private fun savePdf(ids: List<String>): String {
+        check(ids.size <= 30) { "Maksimal 30 foto per PDF" }
+        val document = PdfDocument()
+        try {
+            ids.forEachIndexed { index, id ->
+                // ImageDecoder applies the photo's rotation and can shrink while decoding.
+                val source = ImageDecoder.createSource(contentResolver, mediaUri(id, false))
+                val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val k = minOf(1f, 1200f / maxOf(info.size.width, info.size.height))
+                    decoder.setTargetSize((info.size.width * k).toInt(), (info.size.height * k).toInt())
+                }
+                val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, index + 1).create())
+                val k = minOf(563f / bitmap.width, 810f / bitmap.height)
+                val w = bitmap.width * k
+                val h = bitmap.height * k
+                val area = RectF((595 - w) / 2, (842 - h) / 2, (595 + w) / 2, (842 + h) / 2)
+                page.canvas.drawBitmap(bitmap, null, area, Paint(Paint.FILTER_BITMAP_FLAG))
+                document.finishPage(page)
+            }
+            val name = "Kala_${System.currentTimeMillis()}.pdf"
+            if (Build.VERSION.SDK_INT >= 29) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
+                contentResolver.openOutputStream(uri)!!.use { document.writeTo(it) }
+            } else {
+                val folder = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                folder.mkdirs()
+                File(folder, name).outputStream().use { document.writeTo(it) }
+            }
+            return name
+        } finally {
+            document.close()
         }
     }
 

@@ -1,0 +1,174 @@
+import 'dart:typed_data';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
+import 'package:photo_manager/photo_manager.dart';
+import 'package:share_plus/share_plus.dart';
+import 'motion.dart';
+import 'store.dart';
+import 'ui.dart';
+
+class ShareSheet extends StatefulWidget {
+  const ShareSheet(this.items, {super.key});
+  final List<AssetEntity> items;
+  @override
+  State<ShareSheet> createState() => _ShareSheetState();
+}
+
+class _ShareSheetState extends State<ShareSheet> {
+  late final picked = {for (final a in widget.items) a.id};
+  final pages = PageController(viewportFraction: .62);
+  final cache = <String, Future<List<Map<Object?, Object?>>?>>{};
+
+  List<AssetEntity> get chosen => widget.items.where((a) => picked.contains(a.id)).toList();
+  bool get onlyImages => chosen.every((a) => a.type == AssetType.image);
+  String get mime => onlyImages ? 'image/*' : (chosen.every((a) => a.type == AssetType.video) ? 'video/*' : '*/*');
+
+  Future<List<Map<Object?, Object?>>?> apps() => cache['$mime ${chosen.length > 1}'] ??=
+      files.invokeListMethod<Map<Object?, Object?>>('apps', {'mime': mime, 'multiple': chosen.length > 1});
+
+  @override
+  void dispose() {
+    pages.dispose();
+    super.dispose();
+  }
+
+  Future<void> send(Map<Object?, Object?> app) => report(context, () => files.invokeMethod('send', {
+        'ids': [for (final a in chosen) a.id],
+        'videos': [for (final a in chosen) a.type == AssetType.video],
+        'mime': mime,
+        'pkg': app['pkg'],
+        'name': app['name'],
+      }));
+
+  Future<void> pdf() => report(context, () async {
+        final name = await files.invokeMethod<String>('pdf', [for (final a in chosen) a.id]);
+        if (mounted) await choose(context, 'PDF tersimpan di folder Download:\n$name', const <String, bool>{});
+      });
+
+  Future<void> system() => report(context, () async {
+        final list = <XFile>[];
+        for (final a in chosen) {
+          final f = await a.originFile;
+          if (f != null) list.add(XFile(f.path));
+        }
+        if (list.isNotEmpty) await SharePlus.instance.share(ShareParams(files: list));
+      });
+
+  Widget action(String label, IconData icon, VoidCallback onTap) => Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+        child: CupertinoButton(
+          color: const Color(0xFF2C2C2E),
+          borderRadius: BorderRadius.circular(12),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          onPressed: onTap,
+          child: Row(children: [
+            Expanded(child: Text(label, style: const TextStyle(color: CupertinoColors.white))),
+            Icon(icon, color: CupertinoColors.white, size: 22),
+          ]),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final list = chosen;
+    return Container(
+      height: MediaQuery.sizeOf(context).height * .88,
+      decoration: const BoxDecoration(
+          color: Color(0xFF1C1C1E), borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      child: SafeArea(
+        top: false,
+        child: DefaultTextStyle(
+          style: const TextStyle(fontFamily: 'Inter', color: CupertinoColors.white, fontSize: 16),
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(children: [
+                SizedBox(
+                    width: 52,
+                    height: 52,
+                    child: ClipRRect(borderRadius: BorderRadius.circular(8), child: thumb(widget.items.first))),
+                const SizedBox(width: 12),
+                Expanded(
+                    child: Text('${list.length} item dipilih', style: const TextStyle(fontWeight: FontWeight.w600))),
+                CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    onPressed: () => Navigator.pop(context),
+                    child: const Icon(CupertinoIcons.xmark_circle_fill, size: 30, color: CupertinoColors.systemGrey)),
+              ]),
+            ),
+            Expanded(
+              child: PageView.builder(
+                controller: pages,
+                itemCount: widget.items.length,
+                itemBuilder: (_, i) {
+                  final a = widget.items[i];
+                  return GestureDetector(
+                    onTap: () => setState(() => picked.remove(a.id) || picked.add(a.id)),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(14),
+                        child: Stack(fit: StackFit.expand, children: [
+                          thumb(a),
+                          Positioned(
+                            right: 10,
+                            bottom: 10,
+                            child: Icon(
+                                picked.contains(a.id)
+                                    ? CupertinoIcons.check_mark_circled_solid
+                                    : CupertinoIcons.circle,
+                                size: 28,
+                                color: picked.contains(a.id) ? CupertinoColors.activeBlue : CupertinoColors.white),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            if (list.isNotEmpty) ...[
+              SizedBox(
+                height: 108,
+                child: FutureBuilder(
+                  future: apps(),
+                  builder: (_, s) => ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                    children: [
+                      for (final app in s.data ?? const <Map<Object?, Object?>>[])
+                        GestureDetector(
+                          onTap: () => send(app),
+                          child: SizedBox(
+                            width: 78,
+                            child: Column(children: [
+                              ClipRRect(
+                                  borderRadius: BorderRadius.circular(14),
+                                  child: Image.memory(app['icon'] as Uint8List,
+                                      width: 58, height: 58, gaplessPlayback: true)),
+                              const SizedBox(height: 4),
+                              Text(app['label'] as String,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 11)),
+                            ]),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              if (list.length == 1 && onlyImages)
+                action('Salin Foto', CupertinoIcons.doc_on_doc,
+                    () => report(context, () => files.invokeMethod('copy', list.first.id))),
+              action('Tambah ke Album', CupertinoIcons.rectangle_stack_badge_plus,
+                  () => addToAlbum(context, [for (final a in list) a.id])),
+              if (onlyImages) action('Simpan sebagai PDF', CupertinoIcons.doc_richtext, pdf),
+              action('Lainnya…', CupertinoIcons.ellipsis, system),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+}
