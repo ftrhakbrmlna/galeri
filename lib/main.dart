@@ -16,6 +16,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/gestures.dart';
 import 'slideshow.dart';
+import 'trim.dart';
 import 'package:flutter/services.dart';
 
 final screen = GlobalKey();
@@ -900,7 +901,7 @@ class _ViewerState extends State<Viewer> {
                       ),
                       action(CupertinoIcons.info, () => info(context, a)),
                       action(CupertinoIcons.slider_horizontal_3,
-                          a.type == AssetType.image ? () => Navigator.of(context).push(zoomRoute(EditPage(a))) : null),
+                          () => Navigator.of(context).push(zoomRoute(a.type == AssetType.image ? EditPage(a) : TrimPage(a)))),
                     ]),
                     pill([action(CupertinoIcons.trash, () => delete(context, [a]))]),
                   ]),

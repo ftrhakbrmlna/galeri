@@ -131,6 +131,13 @@ class VideoView extends StatefulWidget {
 
 class _VideoViewState extends State<VideoView> {
   VideoPlayerController? player;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (ModalRoute.of(context)?.isCurrent == false) player?.pause();
+  }
+
   bool failed = false;
 
   @override

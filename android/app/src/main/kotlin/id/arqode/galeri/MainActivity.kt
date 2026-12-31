@@ -5,6 +5,13 @@ import android.app.WallpaperManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentUris
+import android.media.MediaMetadataRetriever
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.content.Intent
@@ -27,6 +34,7 @@ import java.security.MessageDigest
 import java.nio.ByteBuffer
 import kotlin.concurrent.thread
 
+@UnstableApi
 class MainActivity : FlutterActivity() {
     // Ask for the panel's highest refresh rate; many phones otherwise run apps at 60 Hz.
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -147,6 +155,50 @@ class MainActivity : FlutterActivity() {
                     val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                     if (call.arguments as Boolean) window.addFlags(flag) else window.clearFlags(flag)
                     result.success(null)
+                }
+                "frames" -> thread {
+                    val retriever = MediaMetadataRetriever()
+                    val frames = runCatching {
+                        retriever.setDataSource(this, mediaUri(call.arguments as String, true))
+                        val ms = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+                        (0 until 8).mapNotNull { i ->
+                            retriever.getScaledFrameAtTime(
+                                ms * 1000 * i / 8, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 160, 160
+                            )?.let { frame ->
+                                val out = ByteArrayOutputStream()
+                                frame.compress(Bitmap.CompressFormat.JPEG, 70, out)
+                                out.toByteArray()
+                            }
+                        }
+                    }.getOrDefault(emptyList())
+                    retriever.release()
+                    runOnUiThread { result.success(frames) }
+                }
+                "trim" -> {
+                    val out = File(cacheDir, "trim_${System.currentTimeMillis()}.mp4")
+                    val clip = MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(call.argument<Number>("start")!!.toLong())
+                        .setEndPositionMs(call.argument<Number>("end")!!.toLong())
+                        .build()
+                    val item = MediaItem.Builder()
+                        .setUri(mediaUri(call.argument<String>("id")!!, true))
+                        .setClippingConfiguration(clip)
+                        .build()
+                    Transformer.Builder(this)
+                        .addListener(object : Transformer.Listener {
+                            override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                                result.success(out.path)
+                            }
+
+                            override fun onError(
+                                composition: Composition, exportResult: ExportResult, exportException: ExportException
+                            ) {
+                                out.delete()
+                                result.error("trim", exportException.message, null)
+                            }
+                        })
+                        .build()
+                        .start(item, out.path)
                 }
                 else -> result.notImplemented()
             }
