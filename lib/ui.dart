@@ -105,7 +105,7 @@ class TrashPage extends StatelessWidget {
                       ? const Icon(CupertinoIcons.videocam)
                       : Image.file(File(e['p'] as String), cacheWidth: 120, fit: BoxFit.cover, errorBuilder: broken),
                   title: Text((e['o'] as String).split('/').last),
-                  subtitle: Text(volumeReady(e['p'] as String) ? '${daysLeft(e)} hari lagi' : 'Kartu SD tidak terpasang'),
+                  subtitle: Text(volumePresent(e['p'] as String) ? '${daysLeft(e)} hari lagi' : 'Kartu SD tidak terpasang'),
                   onTap: () async {
                     final action = await choose(context, 'Item di Sampah', {'Pulihkan': 1, 'Hapus permanen': 2});
                     if (action == null || !context.mounted) return;
