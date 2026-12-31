@@ -200,6 +200,15 @@ class MainActivity : FlutterActivity() {
                         .build()
                         .start(item, out.path)
                 }
+                "sizes" -> thread {
+                    val rows = mutableListOf<List<Any?>>()
+                    contentResolver.query(
+                        MediaStore.Files.getContentUri("external"),
+                        arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATA),
+                        "media_type IN (1,3)", null, null
+                    )?.use { while (it.moveToNext()) rows.add(listOf(it.getString(0), it.getLong(1), it.getString(2))) }
+                    runOnUiThread { result.success(rows) }
+                }
                 else -> result.notImplemented()
             }
         }

@@ -17,6 +17,7 @@ import 'dart:math';
 import 'package:flutter/gestures.dart';
 import 'slideshow.dart';
 import 'trim.dart';
+import 'duplicates.dart';
 import 'package:flutter/services.dart';
 
 final screen = GlobalKey();
@@ -298,6 +299,12 @@ class _HomeState extends State<Home> {
           row('Favorit', CupertinoIcons.heart, () async => all.where((a) => favorites.value.contains(a.id)).toList()),
           row('Video', CupertinoIcons.videocam, () async => all.where((a) => a.type == AssetType.video).toList()),
           row('Disembunyikan', CupertinoIcons.eye_slash, () async => all.where((a) => hidden.contains(a.id)).toList(), secret: true),
+          CupertinoListTile(
+            leading: const Icon(CupertinoIcons.square_on_square),
+            title: const Text('Duplicates'),
+            trailing: const CupertinoListTileChevron(),
+            onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const DuplicatesPage())),
+          ),
           CupertinoListTile(
             leading: const Icon(CupertinoIcons.trash),
             title: const Text('Sampah'),
