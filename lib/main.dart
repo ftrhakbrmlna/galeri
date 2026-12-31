@@ -298,6 +298,7 @@ class _HomeState extends State<Home> {
           title: Text(name),
           trailing: const CupertinoListTileChevron(),
           onTap: () async {
+            if (secret && !await unlock()) return;
             final items = await get();
             if (!mounted) return;
             Navigator.of(context).push(FastRoute<void>(
@@ -333,7 +334,11 @@ class _HomeState extends State<Home> {
           CupertinoListTile(
             leading: const Icon(CupertinoIcons.trash),
             title: const Text('Sampah'),
-            onTap: () => Navigator.of(context).push(FastRoute<void>(builder: (_) => const TrashPage())),
+            onTap: () async {
+              if (await unlock() && mounted) {
+                Navigator.of(context).push(FastRoute<void>(builder: (_) => const TrashPage()));
+              }
+            },
           ),
           row('Screenshot', CupertinoIcons.device_phone_portrait, () async => all
               .where((a) => '${a.relativePath} ${a.title}'.toLowerCase().contains('screenshot'))

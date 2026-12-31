@@ -28,6 +28,34 @@ class _EditPageState extends State<EditPage> {
   bool saving = false;
   int? corner;
   final layers = <Sticker>[];
+
+  // Crop ratio as (width, height) in portrait; (0, 0) is free and (-1, -1) the photo's own.
+  static const ratios = {
+    'Bebas': (0, 0), 'Asli': (-1, -1), '1:1': (1, 1), '9:16': (9, 16), '4:5': (4, 5),
+    '5:7': (5, 7), '3:4': (3, 4), '3:5': (3, 5), '2:3': (2, 3),
+  };
+  String aspect = 'Bebas';
+  bool landscape = false;
+
+  double get imageRatio => e.turns.isOdd ? image!.height / image!.width : image!.width / image!.height;
+
+  /// Wanted width / height in pixels, or null when the crop is free.
+  double? get target {
+    final (a, b) = ratios[aspect]!;
+    if (a == 0) return null;
+    var r = a < 0 ? imageRatio : a / b;
+    if (r != 1 && (r > 1) != landscape) r = 1 / r;
+    return r;
+  }
+
+  void applyRatio() {
+    final t = target;
+    if (t == null) return;
+    final n = t / imageRatio;
+    final w = n >= 1 ? 1.0 : n, h = n >= 1 ? 1 / n : 1.0;
+    change(e.copy(crop: Rect.fromLTWH((1 - w) / 2, (1 - h) / 2, w, h)));
+  }
+
   ui.Image? detailed;
   String detailKey = '0.0 0.0 0.0 0.0';
   bool working = false;
@@ -97,7 +125,10 @@ class _EditPageState extends State<EditPage> {
         final frame = await codec.getNextFrame();
         codec.dispose();
         if (!mounted) return frame.image.dispose();
-        setState(() => image = frame.image);
+        setState(() {
+          image = frame.image;
+          landscape = frame.image.width > frame.image.height;
+        });
       });
 
   @override
@@ -117,10 +148,12 @@ class _EditPageState extends State<EditPage> {
   }
 
   void undo() => setState(() {
+        aspect = 'Bebas';
         future.add(e);
         e = history.removeLast();
       });
   void redo() => setState(() {
+        aspect = 'Bebas';
         history.add(e);
         e = future.removeLast();
       });
@@ -385,6 +418,15 @@ class _EditPageState extends State<EditPage> {
     var c = e.crop;
     if (corner == null) {
       c = c.shift(Offset(d.dx.clamp(-c.left, 1 - c.right), d.dy.clamp(-c.top, 1 - c.bottom)));
+    } else if (target != null) {
+      // Locked ratio: the opposite corner stays put.
+      final n = target! / imageRatio;
+      final left = corner!.isEven, top = corner! < 2;
+      final ax = left ? c.right : c.left, ay = top ? c.bottom : c.top;
+      final gx = left ? -d.dx : d.dx, gy = (top ? -d.dy : d.dy) * n;
+      final most = min(left ? ax : 1 - ax, (top ? ay : 1 - ay) * n);
+      final w = (c.width + (gx.abs() > gy.abs() ? gx : gy)).clamp(min(.1, most), most), h = w / n;
+      c = Rect.fromLTWH(left ? ax - w : ax, top ? ay - h : ay, w, h);
     } else {
       final left = corner!.isEven, top = corner! < 2;
       c = Rect.fromLTRB(
@@ -584,14 +626,59 @@ class _EditPageState extends State<EditPage> {
         ),
       );
 
+  void turn(Edit next) {
+    aspect = 'Bebas';
+    change(next);
+  }
+
+  void orient(bool wide) {
+    setState(() {
+      landscape = wide;
+      if (aspect == 'Bebas') aspect = 'Asli';
+    });
+    applyRatio();
+  }
+
   Widget crop() => Column(mainAxisAlignment: MainAxisAlignment.center, children: [
         Row(mainAxisAlignment: MainAxisAlignment.center, children: [
           button(CupertinoIcons.arrow_right_arrow_left,
-              () => change(e.copy(flip: !e.flip, crop: const Edit().crop))),
-          const SizedBox(width: 32),
+              () => turn(e.copy(flip: !e.flip, crop: const Edit().crop))),
           button(CupertinoIcons.rotate_right,
-              () => change(e.copy(turns: (e.turns + (e.flip ? 3 : 1)) % 4, crop: const Edit().crop))),
+              () => turn(e.copy(turns: (e.turns + (e.flip ? 3 : 1)) % 4, crop: const Edit().crop))),
+          const SizedBox(width: 24),
+          button(CupertinoIcons.device_phone_portrait, () => orient(false),
+              landscape ? CupertinoColors.systemGrey : yellow),
+          button(CupertinoIcons.device_phone_landscape, () => orient(true),
+              landscape ? yellow : CupertinoColors.systemGrey),
         ]),
+        SizedBox(
+          height: 40,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              for (final entry in ratios.entries)
+                GestureDetector(
+                  onTap: () {
+                    setState(() => aspect = entry.key);
+                    applyRatio();
+                  },
+                  child: Container(
+                    alignment: Alignment.center,
+                    margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                        color: aspect == entry.key ? const Color(0xFF48484A) : null,
+                        borderRadius: BorderRadius.circular(20)),
+                    // Numbers swap in landscape: 9:16 becomes 16:9.
+                    child: Text(
+                        landscape && entry.value.$1 > 0 ? '${entry.value.$2}:${entry.value.$1}' : entry.key,
+                        style: const TextStyle(fontSize: 15)),
+                  ),
+                ),
+            ],
+          ),
+        ),
         Text('${e.angle.round()}°', style: const TextStyle(fontSize: 18, color: yellow)),
         GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -634,6 +721,7 @@ class _EditPageState extends State<EditPage> {
                         padding: EdgeInsets.zero,
                         onPressed: () {
                           layers.clear();
+                          aspect = 'Bebas';
                           selected = null;
                           change(const Edit());
                         },

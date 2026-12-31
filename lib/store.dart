@@ -127,3 +127,53 @@ Future<void> purge(Map<String, dynamic> e) async {
   trash.remove(e);
   await save();
 }
+
+Future<bool> unlock() async =>
+    !(prefs.getBool('lock') ?? false) || (await files.invokeMethod<bool>('auth') ?? false);
+
+// Backups hold file paths, because media ids may change on another install.
+Future<Map<String, String>> _paths() async {
+  final rows = await files.invokeListMethod<List<Object?>>('sizes') ?? [];
+  return {for (final r in rows) if (r[2] != null) r[0] as String: r[2] as String};
+}
+
+Future<String> backupJson() async {
+  final path = await _paths();
+  List<String> of(Iterable<String> ids) => [for (final id in ids) if (path[id] != null) path[id]!];
+  return jsonEncode({
+    'kala': 1,
+    'fav': of(favorites.value),
+    'hidden': of(hidden),
+    'albums': albums.map((k, v) => MapEntry(k, of(v))),
+    'trash': trash,
+    'settings': {
+      for (final k in ['theme', 'cols', 'slide', 'mute', 'confirm'])
+        if (prefs.get(k) != null) k: prefs.get(k),
+    },
+  });
+}
+
+/// Merges a backup into what is already there.
+Future<void> restoreBackup(String text) async {
+  final data = jsonDecode(text) as Map<String, dynamic>;
+  if (data['kala'] != 1) throw Exception('Bukan file cadangan Kala');
+  final id = {for (final e in (await _paths()).entries) e.value: e.key};
+  List<String> of(Object? list) => [for (final p in list as List) if (id[p] != null) id[p]!];
+  favorites.value = {...favorites.value, ...of(data['fav'])};
+  hidden.addAll(of(data['hidden']));
+  (data['albums'] as Map<String, dynamic>).forEach((k, v) => (albums[k] ??= {}).addAll(of(v)));
+  final known = trash.map((e) => e['p']).toSet();
+  // Only files inside a bin are accepted, so an edited backup cannot delete other files.
+  trash.addAll((data['trash'] as List).cast<Map<String, dynamic>>().where((e) {
+    final p = e['p'] as String;
+    return !known.contains(p) && p.contains('/.Sampah/') && !p.contains('/../');
+  }));
+  for (final s in (data['settings'] as Map<String, dynamic>).entries) {
+    final v = s.value;
+    if (v is bool) await prefs.setBool(s.key, v);
+    if (v is int) await prefs.setInt(s.key, v);
+  }
+  themeMode.value = prefs.getInt('theme') ?? 0;
+  await save();
+  reload.value++;
+}

@@ -21,6 +21,10 @@ import androidx.media3.transformer.Transformer
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.content.Intent
+import android.app.KeyguardManager
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -42,6 +46,9 @@ import kotlin.concurrent.thread
 
 @UnstableApi
 class MainActivity : FlutterActivity() {
+    private var pending: MethodChannel.Result? = null
+    private var pendingText = ""
+
     // Ask for the panel's highest refresh rate; many phones otherwise run apps at 60 Hz.
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -262,6 +269,19 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { result.error("pdf", e.message, null) }
                     }
                 }
+                "auth" -> authenticate(result)
+                "saveDoc" -> {
+                    pending = result
+                    pendingText = call.arguments as String
+                    startActivityForResult(
+                        Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("application/json").putExtra(Intent.EXTRA_TITLE, "kala-cadangan.json"), 3)
+                }
+                "openDoc" -> {
+                    pending = result
+                    startActivityForResult(
+                        Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 4)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -270,10 +290,51 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data
+        if (requestCode == 3 || requestCode == 4) {
+            val waiting = pending ?: return
+            pending = null
+            if (resultCode != RESULT_OK || uri == null) return waiting.success(null)
+            try {
+                if (requestCode == 3) {
+                    contentResolver.openOutputStream(uri, "wt")!!.use { it.write(pendingText.toByteArray()) }
+                    waiting.success("ok")
+                } else {
+                    waiting.success(contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() })
+                }
+            } catch (e: Exception) {
+                waiting.error("document", e.message, null)
+            }
+            return
+        }
         if (requestCode == 2 && resultCode == RESULT_OK && uri != null) {
             contentResolver.takePersistableUriPermission(
                 uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         }
+    }
+
+    // Fingerprint, face or the screen lock, using the system prompt.
+    private fun authenticate(result: MethodChannel.Result) {
+        if (!(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isDeviceSecure) return result.success(true)
+        var done = false
+        fun finish(ok: Boolean) {
+            if (!done) {
+                done = true
+                result.success(ok)
+            }
+        }
+        val builder = BiometricPrompt.Builder(this).setTitle("Buka kunci Kala")
+        if (Build.VERSION.SDK_INT >= 30) {
+            builder.setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+        } else if (Build.VERSION.SDK_INT == 29) {
+            builder.setDeviceCredentialAllowed(true)
+        } else {
+            builder.setNegativeButton("Batal", mainExecutor) { _, _ -> finish(false) }
+        }
+        builder.build().authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(auth: BiometricPrompt.AuthenticationResult?) = finish(true)
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) = finish(false)
+        })
     }
 
     private fun sendIntent(multiple: Boolean, mime: String) =

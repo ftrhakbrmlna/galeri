@@ -121,6 +121,40 @@ class _SettingsPageState extends State<SettingsPage> {
               },
             ),
           ]),
+          CupertinoListSection.insetGrouped(header: const Text('Keamanan'), children: [
+            CupertinoListTile(
+              title: const Text('Kunci sidik jari'),
+              subtitle: const Text('Disembunyikan dan Sampah'),
+              trailing: CupertinoSwitch(
+                value: prefs.getBool('lock') ?? false,
+                onChanged: (v) async {
+                  // Turning it on or off both need the owner.
+                  if (!(await files.invokeMethod<bool>('auth') ?? false)) return;
+                  await prefs.setBool('lock', v);
+                  if (mounted) setState(() {});
+                },
+              ),
+            ),
+          ]),
+          CupertinoListSection.insetGrouped(header: const Text('Cadangan'), children: [
+            CupertinoListTile(
+              title: const Text('Cadangkan ke file'),
+              onTap: () => report(context, () async {
+                if (!await unlock()) return;
+                final ok = await files.invokeMethod<String>('saveDoc', await backupJson());
+                if (ok != null && context.mounted) await choose(context, 'Cadangan tersimpan', const <String, bool>{});
+              }),
+            ),
+            CupertinoListTile(
+              title: const Text('Pulihkan dari file'),
+              onTap: () => report(context, () async {
+                final text = await files.invokeMethod<String>('openDoc');
+                if (text == null) return;
+                await restoreBackup(text);
+                if (context.mounted) await choose(context, 'Cadangan dipulihkan', const <String, bool>{});
+              }),
+            ),
+          ]),
           CupertinoListSection.insetGrouped(header: const Text('Izin'), children: [
             CupertinoListTile(
               title: const Text('Akses semua file'),
