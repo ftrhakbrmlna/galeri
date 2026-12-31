@@ -734,6 +734,7 @@ Future<void> menu(BuildContext context, AssetEntity a, String? album, Alignment 
                       item('Edit', CupertinoIcons.slider_horizontal_3,
                           () => Navigator.of(context).push(zoomRoute(EditPage(a)))),
                     item('Info', CupertinoIcons.info, () => info(context, a)),
+                    item('Lainnya', CupertinoIcons.ellipsis, () => extras(context, a)),
                     item('Show in All Photos', CupertinoIcons.photo_on_rectangle,
                         () => Navigator.of(context).push(FastRoute<void>(builder: (_) => AllPhotos(a.id)))),
                     item('Share', CupertinoIcons.share, () => share([a])),
@@ -749,7 +750,6 @@ Future<void> menu(BuildContext context, AssetEntity a, String? album, Alignment 
                       hidden.remove(a.id) || hidden.add(a.id);
                       save();
                     }),
-                    item('Lainnya', CupertinoIcons.ellipsis, () => extras(context, a)),
                     item('Delete', CupertinoIcons.trash, () => delete(context, [a]), CupertinoColors.destructiveRed),
                   ]),
                 ))),
@@ -806,7 +806,7 @@ class _ViewerState extends State<Viewer> with SingleTickerProviderStateMixin {
   final zoom = TransformationController();
   late int i = widget.index;
   bool zoomed = false, dragging = false;
-  Offset drag = Offset.zero;
+  Offset drag = Offset.zero, grab = Offset.zero;
   late final items = [...widget.items];
   late final strip = ScrollController(initialScrollOffset: widget.index * 32.0);
   bool scrubbing = false, settled = false;
@@ -873,7 +873,8 @@ class _ViewerState extends State<Viewer> with SingleTickerProviderStateMixin {
     final content = Center(
       child: AspectRatio(
         aspectRatio: ratio(a),
-        child: hero(
+        // Neighbouring pages must not fly back to the grid with the open one.
+        child: HeroMode(enabled: n == i, child: hero(
           a,
           video
               ? VideoView(asset: a)
@@ -890,7 +891,7 @@ class _ViewerState extends State<Viewer> with SingleTickerProviderStateMixin {
                     frameBuilder: (_, child, frame, sync) => sync || frame != null || zoomed ? child : const Shimmer(),
                   ),
                 ]),
-        ),
+        )),
       ),
     );
     if (video) return KeyedSubtree(key: ValueKey(a.id), child: content);
@@ -969,8 +970,14 @@ class _ViewerState extends State<Viewer> with SingleTickerProviderStateMixin {
             ),
             Expanded(
               child: GestureDetector(
-                onVerticalDragStart: locked ? null : (_) => setState(() => dragging = true),
-                onVerticalDragUpdate: locked ? null : (d) => setState(() => drag += d.delta),
+                onVerticalDragStart: locked
+                    ? null
+                    : (d) {
+                        grab = d.globalPosition;
+                        page.jumpToPage(i);
+                        setState(() => dragging = true);
+                      },
+                onVerticalDragUpdate: locked ? null : (d) => setState(() => drag = d.globalPosition - grab),
                 onVerticalDragEnd: locked ? null : (d) => release(d.primaryVelocity ?? 0),
                 onVerticalDragCancel: locked ? null : () => release(0),
                 child: AnimatedContainer(
@@ -994,7 +1001,7 @@ class _ViewerState extends State<Viewer> with SingleTickerProviderStateMixin {
                             duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic);
                       }
                     },
-                    itemBuilder: (_, n) => media(n),
+                    itemBuilder: (_, n) => Opacity(opacity: dragging && n != i ? 0 : 1, child: media(n)),
                   ),
                 ),
               ),
