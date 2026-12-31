@@ -143,6 +143,11 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { result.error("delete", e.message, null) }
                     }
                 }
+                "awake" -> {
+                    val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    if (call.arguments as Boolean) window.addFlags(flag) else window.clearFlags(flag)
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }

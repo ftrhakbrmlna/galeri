@@ -13,6 +13,9 @@ import 'loading.dart';
 import 'edit.dart';
 import 'states.dart';
 import 'dart:async';
+import 'dart:math';
+import 'package:flutter/gestures.dart';
+import 'slideshow.dart';
 import 'package:flutter/services.dart';
 
 final screen = GlobalKey();
@@ -328,6 +331,64 @@ class _GalleryState extends State<Gallery> {
   double? start;
   Set<String>? picked;
 
+  // Swipe selection: sideways starts it, then the finger can go anywhere.
+  final scroll = ScrollController();
+  List<AssetEntity> shown = [];
+  Set<String> before = {};
+  Offset at = Offset.zero;
+  int? anchor;
+  bool adding = true;
+  Timer? edge;
+
+  @override
+  void dispose() {
+    edge?.cancel();
+    scroll.dispose();
+    super.dispose();
+  }
+
+  int? indexAt(Offset p) {
+    final result = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(result, p, View.of(context).viewId);
+    for (final entry in result.path) {
+      final t = entry.target;
+      if (t is RenderMetaData && t.metaData is AssetEntity) {
+        final i = shown.indexOf(t.metaData as AssetEntity);
+        return i < 0 ? null : i;
+      }
+    }
+    return null;
+  }
+
+  void sweep() {
+    final i = indexAt(at), a = anchor;
+    if (i == null || a == null || picked == null) return;
+    final range = shown.sublist(min(a, i), max(a, i) + 1).map((x) => x.id).toSet();
+    setState(() => picked = adding ? {...before, ...range} : before.difference(range));
+  }
+
+  void startSwipe(DragStartDetails d) {
+    at = d.globalPosition;
+    anchor = indexAt(at);
+    if (anchor == null) return;
+    before = {...picked!};
+    adding = !before.contains(shown[anchor!].id);
+    sweep();
+    final height = MediaQuery.sizeOf(context).height;
+    edge?.cancel();
+    edge = Timer.periodic(const Duration(milliseconds: 16), (_) {
+      final speed = at.dy < 130 ? -12.0 : (at.dy > height - 160 ? 12.0 : 0.0);
+      if (speed == 0 || !scroll.hasClients) return;
+      scroll.jumpTo((scroll.offset + speed).clamp(0.0, scroll.position.maxScrollExtent));
+      sweep();
+    });
+  }
+
+  void endSwipe() {
+    edge?.cancel();
+    anchor = null;
+  }
+
   void pinch(PointerEvent e) {
     if (!pointers.containsKey(e.pointer)) return;
     pointers[e.pointer] = e.position;
@@ -364,7 +425,19 @@ class _GalleryState extends State<Gallery> {
             3 => source.where((a) => fav.contains(a.id)).toList(),
             _ => source,
           };
-          return Listener(
+          shown = items;
+          return GestureDetector(
+            dragStartBehavior: DragStartBehavior.down,
+            onHorizontalDragStart: picked == null ? null : startSwipe,
+            onHorizontalDragUpdate: picked == null
+                ? null
+                : (d) {
+                    at = d.globalPosition;
+                    sweep();
+                  },
+            onHorizontalDragEnd: picked == null ? null : (_) => endSwipe(),
+            onHorizontalDragCancel: picked == null ? null : endSwipe,
+            child: Listener(
             onPointerDown: (e) {
               pointers[e.pointer] = e.position;
               if (pointers.length == 2) {
@@ -375,12 +448,20 @@ class _GalleryState extends State<Gallery> {
             onPointerUp: lift,
             onPointerCancel: lift,
             child: CustomScrollView(
+              controller: scroll,
               cacheExtent: 0,
               physics: pointers.length > 1 ? const NeverScrollableScrollPhysics() : const BouncingScrollPhysics(),
               slivers: [
                 CupertinoSliverNavigationBar(
                   largeTitle: Text(widget.title),
                   trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (picked == null && items.any((a) => a.type == AssetType.image))
+                      CupertinoButton(
+                        padding: EdgeInsets.zero,
+                        onPressed: () => Navigator.of(context, rootNavigator: true).push(
+                            zoomRoute(Slideshow(items.where((a) => a.type == AssetType.image).toList()))),
+                        child: const Icon(CupertinoIcons.play_circle),
+                      ),
                     if (picked != null && picked!.isNotEmpty)
                       CupertinoButton(
                         padding: EdgeInsets.zero,
@@ -453,12 +534,15 @@ class _GalleryState extends State<Gallery> {
                 const SliverToBoxAdapter(child: SizedBox(height: 130)),
               ],
             ),
-          );
+          ));
         },
       );
 
   Widget tile(BuildContext context, List<AssetEntity> items, AssetEntity a) => FadeUp(
         key: ValueKey(a.id),
+        child: MetaData(
+        metaData: a,
+        behavior: HitTestBehavior.opaque,
         child: Press(
         onTap: () {
           if (picking != null) {
@@ -480,11 +564,18 @@ class _GalleryState extends State<Gallery> {
               child: Text('${a.duration ~/ 60}:${(a.duration % 60).toString().padLeft(2, '0')}',
                   style: const TextStyle(fontSize: 12, color: CupertinoColors.white, shadows: [Shadow(blurRadius: 4)])),
             ),
+          if (isGif(a))
+            const Positioned(
+              left: 4,
+              bottom: 4,
+              child: Text('GIF',
+                  style: TextStyle(fontSize: 12, color: CupertinoColors.white, shadows: [Shadow(blurRadius: 4)])),
+            ),
           if (picked?.contains(a.id) ?? false)
             const Align(alignment: Alignment.topRight,
                 child: Icon(CupertinoIcons.check_mark_circled_solid, color: CupertinoColors.activeBlue)),
         ]),
-      ));
+      )));
 }
 
 Future<void> menu(BuildContext context, AssetEntity a, String? album, Alignment origin) async {
@@ -656,7 +747,8 @@ class _ViewerState extends State<Viewer> {
               : Stack(fit: StackFit.expand, children: [
                   thumb(a),
                   Image(
-                    image: AssetEntityImageProvider(a, isOriginal: false, thumbnailSize: const ThumbnailSize(1440, 2560)),
+                    image: AssetEntityImageProvider(a,
+                        isOriginal: isGif(a), thumbnailSize: isGif(a) ? null : const ThumbnailSize(1440, 2560)),
                     fit: BoxFit.cover,
                     gaplessPlayback: true,
                     errorBuilder: broken,
