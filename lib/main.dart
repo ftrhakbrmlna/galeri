@@ -717,7 +717,37 @@ class Viewer extends StatefulWidget {
   State<Viewer> createState() => _ViewerState();
 }
 
-class _ViewerState extends State<Viewer> {
+class _ViewerState extends State<Viewer> with SingleTickerProviderStateMixin {
+  late final AnimationController animator;
+  Animation<Matrix4>? tween;
+  Offset tapped = Offset.zero;
+  int fingers = 0;
+  // While zoomed or pinching, paging and swipe-to-close must not steal the gesture.
+  bool get locked => zoomed || fingers > 1;
+
+  void touch(int change) {
+    final was = fingers > 1;
+    fingers = (fingers + change).clamp(0, 10);
+    if (was != (fingers > 1)) {
+      setState(() {
+        drag = Offset.zero;
+        dragging = false;
+      });
+    }
+  }
+
+  void doubleTap() {
+    const scale = 2.8;
+    final target = zoomed
+        ? Matrix4.identity()
+        : (Matrix4.translationValues(-tapped.dx * (scale - 1), -tapped.dy * (scale - 1), 0)
+          ..multiply(Matrix4.diagonal3Values(scale, scale, 1)));
+    tween = Matrix4Tween(begin: zoom.value, end: target)
+        .animate(CurvedAnimation(parent: animator, curve: Curves.easeOutCubic));
+    setState(() => zoomed = !zoomed);
+    animator.forward(from: 0);
+  }
+
   late final page = PageController(initialPage: widget.index);
   final zoom = TransformationController();
   late int i = widget.index;
@@ -744,6 +774,8 @@ class _ViewerState extends State<Viewer> {
   void initState() {
     super.initState();
     changed.addListener(sync);
+    animator = AnimationController(vsync: this, duration: const Duration(milliseconds: 250))
+      ..addListener(() => zoom.value = tween!.value);
   }
 
   void sync() {
@@ -762,6 +794,7 @@ class _ViewerState extends State<Viewer> {
   @override
   void dispose() {
     changed.removeListener(sync);
+    animator.dispose();
     opening?.removeStatusListener(opened);
     page.dispose();
     strip.dispose();
@@ -794,24 +827,36 @@ class _ViewerState extends State<Viewer> {
                   thumb(a),
                   if (settled) Image(
                     image: AssetEntityImageProvider(a,
-                        isOriginal: isGif(a), thumbnailSize: isGif(a) ? null : const ThumbnailSize(1440, 2560)),
+                        isOriginal: isGif(a), thumbnailSize: isGif(a)
+                            ? null
+                            : (zoomed && n == i ? const ThumbnailSize(3200, 3200) : const ThumbnailSize(1440, 2560))),
                     fit: BoxFit.cover,
                     gaplessPlayback: true,
                     errorBuilder: broken,
-                    frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : const Shimmer(),
+                    frameBuilder: (_, child, frame, sync) => sync || frame != null || zoomed ? child : const Shimmer(),
                   ),
                 ]),
         ),
       ),
     );
     if (video) return KeyedSubtree(key: ValueKey(a.id), child: content);
-    return InteractiveViewer(
+    return Listener(
       key: ValueKey(a.id),
-      transformationController: n == i ? zoom : null,
-      panEnabled: zoomed,
-      maxScale: 5,
-      onInteractionEnd: (_) => setState(() => zoomed = zoom.value.getMaxScaleOnAxis() > 1.01),
-      child: content,
+      onPointerDown: (_) => touch(1),
+      onPointerUp: (_) => touch(-1),
+      onPointerCancel: (_) => touch(-1),
+      child: GestureDetector(
+        onDoubleTapDown: (d) => tapped = d.localPosition,
+        onDoubleTap: doubleTap,
+        child: InteractiveViewer(
+          transformationController: n == i ? zoom : null,
+          panEnabled: zoomed,
+          maxScale: 8,
+          onInteractionStart: (_) => animator.stop(),
+          onInteractionEnd: (_) => setState(() => zoomed = zoom.value.getMaxScaleOnAxis() > 1.01),
+          child: content,
+        ),
+      ),
     );
   }
 
@@ -870,10 +915,10 @@ class _ViewerState extends State<Viewer> {
             ),
             Expanded(
               child: GestureDetector(
-                onVerticalDragStart: zoomed ? null : (_) => setState(() => dragging = true),
-                onVerticalDragUpdate: zoomed ? null : (d) => setState(() => drag += d.delta),
-                onVerticalDragEnd: zoomed ? null : (d) => release(d.primaryVelocity ?? 0),
-                onVerticalDragCancel: zoomed ? null : () => release(0),
+                onVerticalDragStart: locked ? null : (_) => setState(() => dragging = true),
+                onVerticalDragUpdate: locked ? null : (d) => setState(() => drag += d.delta),
+                onVerticalDragEnd: locked ? null : (d) => release(d.primaryVelocity ?? 0),
+                onVerticalDragCancel: locked ? null : () => release(0),
                 child: AnimatedContainer(
                   duration: Duration(milliseconds: dragging ? 0 : 200),
                   curve: Curves.easeOutCubic,
@@ -882,7 +927,7 @@ class _ViewerState extends State<Viewer> {
                     ..multiply(Matrix4.diagonal3Values(1 - far * .3, 1 - far * .3, 1)),
                   child: PageView.builder(
                     controller: page,
-                    physics: zoomed ? const NeverScrollableScrollPhysics() : const BouncingScrollPhysics(),
+                    physics: locked ? const NeverScrollableScrollPhysics() : const BouncingScrollPhysics(),
                     itemCount: items.length,
                     onPageChanged: (v) {
                       setState(() {

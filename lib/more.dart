@@ -127,6 +127,13 @@ class External extends StatefulWidget {
 
 class _ExternalState extends State<External> {
   late final bytes = files.invokeMethod<Uint8List>('read', widget.uri.toString());
+  final zoom = TransformationController();
+
+  @override
+  void dispose() {
+    zoom.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => CupertinoPageScaffold(
@@ -138,12 +145,15 @@ class _ExternalState extends State<External> {
                   future: bytes,
                   builder: (context, s) => s.data != null
                       ? Stack(fit: StackFit.expand, children: [
-                          GestureDetector(
-                            onVerticalDragEnd: (d) {
-                              if ((d.primaryVelocity ?? 0) > 500) SystemNavigator.pop();
+                          InteractiveViewer(
+                            transformationController: zoom,
+                            maxScale: 8,
+                            onInteractionEnd: (d) {
+                              if (zoom.value.getMaxScaleOnAxis() <= 1.01 && d.velocity.pixelsPerSecond.dy > 700) {
+                                SystemNavigator.pop();
+                              }
                             },
-                            child: InteractiveViewer(
-                                panEnabled: false, maxScale: 5, child: Center(child: Image.memory(s.data!))),
+                            child: Center(child: Image.memory(s.data!)),
                           ),
                           Align(
                             alignment: Alignment.topRight,
