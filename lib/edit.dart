@@ -14,6 +14,7 @@ import 'layers.dart';
 import 'motion.dart';
 import 'loading.dart';
 import 'store.dart';
+import 'batch.dart';
 import 'ui.dart';
 
 class EditPage extends StatefulWidget {
@@ -282,7 +283,11 @@ class _EditPageState extends State<EditPage> {
   }
 
   Future<void> save() async {
-    final mode = await choose(context, 'Simpan foto', {'Simpan sebagai salinan': 1, 'Simpan (ganti foto asli)': 2});
+    final mode = await choose(context, 'Simpan foto', {
+      'Simpan sebagai salinan': 1,
+      'Simpan (ganti foto asli)': 2,
+      'Salinan + jadikan template warna': 3,
+    });
     if (mode == null || !mounted) return;
     if (mode == 2 && !(await files.invokeMethod<bool>('allowed') ?? false)) {
       await files.invokeMethod('request');
@@ -291,6 +296,7 @@ class _EditPageState extends State<EditPage> {
     if (!mounted) return;
     setState(() => saving = true);
     await report(context, () async {
+      if (mode == 3) await saveTemplate(e);
       final out = await render(withLayers: true);
       final data = await out.toByteData(format: ui.ImageByteFormat.rawRgba);
       final jpeg = await files.invokeMethod<Uint8List>(

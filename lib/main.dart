@@ -538,7 +538,7 @@ class _GalleryState extends State<Gallery> {
                       CupertinoButton(
                         padding: const EdgeInsets.only(left: 12),
                         onPressed: () async {
-                          await bulk(this.context, picked!.toList(), widget.secret);
+                          await bulk(this.context, items.where((a) => picked!.contains(a.id)).toList(), widget.secret);
                           if (mounted) setState(() => picked = null);
                         },
                         child: const Icon(CupertinoIcons.ellipsis_circle),

@@ -2,17 +2,21 @@ import 'dart:io';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'batch.dart';
 import 'store.dart';
 import 'ui.dart';
 
 /// Favorite or hide many items at once.
-Future<void> bulk(BuildContext context, List<String> ids, bool secret) async {
+Future<void> bulk(BuildContext context, List<AssetEntity> items, bool secret) async {
+  final ids = [for (final a in items) a.id];
   final allFav = ids.every(favorites.value.contains);
   final pick = await choose(context, '${ids.length} item', {
     allFav ? 'Hapus dari Favorit' : 'Jadikan Favorit': 1,
     secret ? 'Tampilkan lagi' : 'Sembunyikan': 2,
+    'Tempel warna template': 3,
   });
-  if (pick == null) return;
+  if (pick == null || !context.mounted) return;
+  if (pick == 3) return pasteColor(context, items);
   if (pick == 1) {
     favorites.value = allFav ? ({...favorites.value}..removeAll(ids)) : {...favorites.value, ...ids};
   } else {
