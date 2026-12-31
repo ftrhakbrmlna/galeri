@@ -4,9 +4,28 @@ import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:share_plus/share_plus.dart';
 import 'motion.dart';
+import 'package:photo_manager_image_provider/photo_manager_image_provider.dart';
 import 'store.dart';
 import 'collage.dart';
 import 'ui.dart';
+
+const _wanted = [
+  'com.whatsapp', 'com.instagram', 'com.zhiliaoapp.musically', 'com.ss.android.ugc', 'org.telegram',
+  'org.thunderdog', 'com.facebook.orca', 'com.facebook.mlite', 'jp.naver.line', 'org.thoughtcrime', 'com.discord',
+  'com.snapchat', 'com.twitter', 'com.google.android.apps.messaging', 'com.samsung.android.messaging',
+  'com.android.mms', 'com.google.android.gm', 'com.microsoft.office.outlook', 'com.yahoo.mobile.client.android.mail',
+  'com.samsung.android.email', 'com.android.email', 'ch.protonmail', 'com.google.android.keep',
+  'com.samsung.android.app.notes', 'com.miui.notes', 'com.coloros.note', 'com.oneplus.note', 'com.vivo.notes',
+  'com.microsoft.office.onenote', 'notion.id', 'com.samsung.android.app.sharelive', 'com.miui.mishare',
+];
+
+bool _messaging(Map<Object?, Object?> app) {
+  final pkg = app['pkg'] as String;
+  final text = '${app['label']} ${app['name']}'.toLowerCase();
+  return _wanted.any(pkg.startsWith) ||
+      text.contains('quick share') ||
+      (pkg == 'com.google.android.gms' && text.contains('nearby'));
+}
 
 class ShareSheet extends StatefulWidget {
   const ShareSheet(this.items, {super.key});
@@ -64,7 +83,7 @@ class _ShareSheetState extends State<ShareSheet> {
           onPressed: onTap,
           child: Row(children: [
             Expanded(child: Text(label, style: const TextStyle(color: CupertinoColors.white))),
-            Icon(icon, color: CupertinoColors.white, size: 22),
+            Icon(icon, color: CupertinoColors.white, size: 31),
           ]),
         ),
       );
@@ -79,7 +98,7 @@ class _ShareSheetState extends State<ShareSheet> {
       child: SafeArea(
         top: false,
         child: DefaultTextStyle(
-          style: const TextStyle(fontFamily: 'Inter', color: CupertinoColors.white, fontSize: 16),
+          style: const TextStyle(fontFamily: 'Inter', color: CupertinoColors.white, fontSize: 22),
           child: Column(children: [
             Padding(
               padding: const EdgeInsets.all(14),
@@ -94,7 +113,7 @@ class _ShareSheetState extends State<ShareSheet> {
                 CupertinoButton(
                     padding: EdgeInsets.zero,
                     onPressed: () => Navigator.pop(context),
-                    child: const Icon(CupertinoIcons.xmark_circle_fill, size: 30, color: CupertinoColors.systemGrey)),
+                    child: const Icon(CupertinoIcons.xmark_circle_fill, size: 42, color: CupertinoColors.systemGrey)),
               ]),
             ),
             Expanded(
@@ -107,10 +126,16 @@ class _ShareSheetState extends State<ShareSheet> {
                     onTap: () => setState(() => picked.remove(a.id) || picked.add(a.id)),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: ClipRRect(
+                      child: Center(child: AspectRatio(aspectRatio: ratio(a), child: ClipRRect(
                         borderRadius: BorderRadius.circular(14),
                         child: Stack(fit: StackFit.expand, children: [
                           thumb(a),
+                          Image(
+                            image: AssetEntityImageProvider(a,
+                                isOriginal: false, thumbnailSize: const ThumbnailSize(1440, 1440)),
+                            fit: BoxFit.cover,
+                            gaplessPlayback: true,
+                          ),
                           Positioned(
                             right: 10,
                             bottom: 10,
@@ -118,11 +143,11 @@ class _ShareSheetState extends State<ShareSheet> {
                                 picked.contains(a.id)
                                     ? CupertinoIcons.check_mark_circled_solid
                                     : CupertinoIcons.circle,
-                                size: 28,
+                                size: 39,
                                 color: picked.contains(a.id) ? CupertinoColors.activeBlue : CupertinoColors.white),
                           ),
                         ]),
-                      ),
+                      ))),
                     ),
                   );
                 },
@@ -130,18 +155,18 @@ class _ShareSheetState extends State<ShareSheet> {
             ),
             if (list.isNotEmpty) ...[
               SizedBox(
-                height: 108,
+                height: 118,
                 child: FutureBuilder(
                   future: apps(),
                   builder: (_, s) => ListView(
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
                     children: [
-                      for (final app in s.data ?? const <Map<Object?, Object?>>[])
+                      for (final app in (s.data ?? const <Map<Object?, Object?>>[]).where(_messaging))
                         GestureDetector(
                           onTap: () => send(app),
                           child: SizedBox(
-                            width: 78,
+                            width: 100,
                             child: Column(children: [
                               ClipRRect(
                                   borderRadius: BorderRadius.circular(14),
@@ -151,7 +176,7 @@ class _ShareSheetState extends State<ShareSheet> {
                               Text(app['label'] as String,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 11)),
+                                  style: const TextStyle(fontSize: 15)),
                             ]),
                           ),
                         ),

@@ -100,7 +100,7 @@ class _SlideshowState extends State<Slideshow> {
                     onValueChanged: (v) => change(() => seconds = v!),
                     children: {
                       for (final s in [2, 3, 5, 10])
-                        s: Text('$s dtk', style: const TextStyle(color: CupertinoColors.white, fontSize: 14)),
+                        s: Text('$s dtk', style: const TextStyle(color: CupertinoColors.white, fontSize: 19)),
                     },
                   ),
                 ]),

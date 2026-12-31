@@ -194,7 +194,7 @@ class _VideoViewState extends State<VideoView> {
             Widget icon(IconData data, VoidCallback onTap) => CupertinoButton(
                 padding: const EdgeInsets.all(10),
                 onPressed: onTap,
-                child: Icon(data, size: 20, color: CupertinoColors.white));
+                child: Icon(data, size: 28, color: CupertinoColors.white));
             return Row(children: [
               icon(v.isPlaying ? CupertinoIcons.pause_fill : CupertinoIcons.play_fill, toggle),
               Expanded(

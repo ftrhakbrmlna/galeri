@@ -5,6 +5,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/rendering.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:photo_manager_image_provider/photo_manager_image_provider.dart';
+import 'motion.dart';
 import 'states.dart';
 import 'store.dart';
 import 'ui.dart';
@@ -120,7 +121,7 @@ class _CollagePageState extends State<CollagePage> {
         child: CupertinoSlidingSegmentedControl<int>(
           groupValue: value,
           onValueChanged: (v) => setState(() => onChanged(v!)),
-          children: {for (final (i, n) in names.indexed) i: Text(n, style: const TextStyle(fontSize: 13))},
+          children: {for (final (i, n) in names.indexed) i: Text(n, style: const TextStyle(fontSize: 18))},
         ),
       );
 
@@ -142,10 +143,10 @@ class _CollagePageState extends State<CollagePage> {
                 ),
               ),
             ),
-            const Text('Cubit untuk zoom, tekan lama dua foto untuk menukar', style: TextStyle(fontSize: 12)),
+            const Text('Cubit untuk zoom, tekan lama dua foto untuk menukar', style: TextStyle(fontSize: 17)),
             choice(const ['Grid', 'Baris', 'Kolom', 'Utama'], layout, (v) => layout = v),
             choice([for (final s in shapes) s.$1], shape, (v) => shape = v),
-            choice(const ['Putih', 'Hitam', 'Merah muda', 'Biru'], color, (v) => color = v),
+            choice(const ['Putih', 'Hitam', 'Pink', 'Biru'], color, (v) => color = v),
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
               child: Row(children: [
@@ -154,6 +155,56 @@ class _CollagePageState extends State<CollagePage> {
               ]),
             ),
           ]),
+        ),
+      );
+}
+
+/// Choose 2-9 photos for a collage.
+class PickPage extends StatefulWidget {
+  const PickPage({super.key});
+  @override
+  State<PickPage> createState() => _PickPageState();
+}
+
+class _PickPageState extends State<PickPage> {
+  final picked = <AssetEntity>[];
+  late final photos =
+      library.where((a) => a.type == AssetType.image && !gone.contains(a.id) && !hidden.contains(a.id)).toList();
+
+  @override
+  Widget build(BuildContext context) => CupertinoPageScaffold(
+        navigationBar: CupertinoNavigationBar(
+          middle: Text('${picked.length} dipilih'),
+          trailing: CupertinoButton(
+            padding: EdgeInsets.zero,
+            onPressed: picked.length < 2
+                ? null
+                : () => Navigator.of(context)
+                    .push(CupertinoPageRoute<void>(builder: (_) => CollagePage([...picked]))),
+            child: const Text('Buat'),
+          ),
+        ),
+        child: SafeArea(
+          child: GridView.builder(
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 4, mainAxisSpacing: 2, crossAxisSpacing: 2),
+            itemCount: photos.length,
+            itemBuilder: (_, i) {
+              final a = photos[i];
+              return GestureDetector(
+                onTap: () => setState(() {
+                  if (!picked.remove(a) && picked.length < 9) picked.add(a);
+                }),
+                child: Stack(fit: StackFit.expand, children: [
+                  thumb(a),
+                  if (picked.contains(a))
+                    const Align(
+                        alignment: Alignment.topRight,
+                        child: Icon(CupertinoIcons.check_mark_circled_solid, color: CupertinoColors.activeBlue)),
+                ]),
+              );
+            },
+          ),
         ),
       );
 }

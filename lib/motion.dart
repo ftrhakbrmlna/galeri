@@ -32,8 +32,8 @@ Widget hero(AssetEntity a, Widget child) => Hero(
 
 Route<void> zoomRoute(Widget page) => PageRouteBuilder<void>(
       opaque: false,
-      transitionDuration: const Duration(milliseconds: 260),
-      reverseTransitionDuration: const Duration(milliseconds: 250),
+      transitionDuration: const Duration(milliseconds: 320),
+      reverseTransitionDuration: const Duration(milliseconds: 290),
       pageBuilder: (_, __, ___) => page,
       transitionsBuilder: (_, anim, __, child) =>
           FadeTransition(

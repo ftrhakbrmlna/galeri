@@ -5,6 +5,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'edit_model.dart';
+import 'layers.dart';
+import 'motion.dart';
 import 'loading.dart';
 import 'store.dart';
 import 'ui.dart';
@@ -22,6 +24,12 @@ class _EditPageState extends State<EditPage> {
   final history = <Edit>[];
   bool saving = false;
   int? corner;
+  final layers = <Sticker>[];
+  Sticker? selected;
+  List<Offset> lasso = [];
+  bool lassoOn = false;
+  double baseScale = 1, baseAngle = 0;
+  bool get dirty => history.isNotEmpty || layers.isNotEmpty;
   final future = <Edit>[];
   int mode = 0, tool = 1; // mode: 0 adjust, 1 filter, 2 crop
   final toolScroll = ScrollController(initialScrollOffset: 82);
@@ -50,6 +58,9 @@ class _EditPageState extends State<EditPage> {
   void dispose() {
     image?.dispose();
     toolScroll.dispose();
+    for (final l in layers) {
+      l.image?.dispose();
+    }
     super.dispose();
   }
 
@@ -68,7 +79,7 @@ class _EditPageState extends State<EditPage> {
       });
 
   Future<void> cancel() async {
-    if (history.isNotEmpty && await choose(context, 'Buang perubahan?', {'Buang': true}) != true) return;
+    if (dirty && await choose(context, 'Buang perubahan?', {'Buang': true}) != true) return;
     if (mounted) Navigator.pop(context);
   }
   void change(Edit next) => setState(() {
@@ -76,29 +87,47 @@ class _EditPageState extends State<EditPage> {
         e = next;
       });
 
-  Future<void> save() async {
+  // Zoom needed so a tilted photo still fills its frame.
+  double cover(ui.Image img) {
+    final a = e.angle.abs() * pi / 180;
+    final r = img.width / img.height;
+    return cos(a) + sin(a) * max(r, 1 / r);
+  }
+
+  Future<ui.Image> render({bool withLayers = false}) async {
     final img = image!;
+    final side = e.turns.isOdd;
+    final rw = (side ? img.height : img.width).toDouble(), rh = (side ? img.width : img.height).toDouble();
+    final w = max(1, (e.crop.width * rw).round()), h = max(1, (e.crop.height * rh).round());
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder)
+      ..save()
+      ..translate(-e.crop.left * rw, -e.crop.top * rh)
+      ..translate(rw / 2, rh / 2)
+      ..rotate(e.angle * pi / 180)
+      ..scale(cover(img))
+      ..scale(e.flip ? -1 : 1, 1)
+      ..rotate(e.turns * pi / 2)
+      ..translate(-img.width / 2, -img.height / 2)
+      ..drawImage(img, Offset.zero, Paint()
+        ..colorFilter = ColorFilter.matrix(e.matrix)
+        ..filterQuality = FilterQuality.high)
+      ..restore();
+    if (withLayers) paintLayers(canvas, Size(w.toDouble(), h.toDouble()), layers);
+    final picture = recorder.endRecording();
+    final out = await picture.toImage(w, h);
+    picture.dispose();
+    return out;
+  }
+
+  Future<void> save() async {
     setState(() => saving = true);
     await report(context, () async {
-      final side = e.turns.isOdd;
-      final rw = (side ? img.height : img.width).toDouble(), rh = (side ? img.width : img.height).toDouble();
-      final w = max(1, (e.crop.width * rw).round()), h = max(1, (e.crop.height * rh).round());
-      final recorder = ui.PictureRecorder();
-      Canvas(recorder)
-        ..translate(-e.crop.left * rw, -e.crop.top * rh)
-        ..translate(rw / 2, rh / 2)
-        ..scale(e.flip ? -1 : 1, 1)
-        ..rotate(e.turns * pi / 2)
-        ..translate(-img.width / 2, -img.height / 2)
-        ..drawImage(img, Offset.zero, Paint()
-          ..colorFilter = ColorFilter.matrix(e.matrix)
-          ..filterQuality = FilterQuality.high);
-      final picture = recorder.endRecording();
-      final out = await picture.toImage(w, h);
+      final out = await render(withLayers: true);
       final data = await out.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final jpeg = await files.invokeMethod<Uint8List>(
+          'jpeg', {'rgba': data!.buffer.asUint8List(), 'w': out.width, 'h': out.height});
       out.dispose();
-      picture.dispose();
-      final jpeg = await files.invokeMethod<Uint8List>('jpeg', {'rgba': data!.buffer.asUint8List(), 'w': w, 'h': h});
       // Always a new file; the original is never touched.
       await PhotoManager.editor.saveImage(jpeg!, filename: 'edit_${DateTime.now().millisecondsSinceEpoch}.jpg');
       reload.value++;
@@ -106,6 +135,171 @@ class _EditPageState extends State<EditPage> {
     });
     if (mounted) setState(() => saving = false);
   }
+
+  void add(Sticker l) => setState(() {
+        layers.add(l);
+        selected = l;
+      });
+
+  /// Turns the area drawn with the finger into a movable sticker.
+  Future<void> cutLasso() async {
+    final points = lasso;
+    setState(() {
+      lasso = [];
+      lassoOn = false;
+    });
+    if (points.length < 3) return;
+    final full = await render();
+    final size = Size(full.width.toDouble(), full.height.toDouble());
+    final path = Path()..addPolygon([for (final p in points) Offset(p.dx * size.width, p.dy * size.height)], true);
+    final bounds = path.getBounds().intersect(Offset.zero & size);
+    if (bounds.width >= 8 && bounds.height >= 8) {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder)
+        ..translate(-bounds.left, -bounds.top)
+        ..clipPath(path)
+        ..drawImage(full, Offset.zero, Paint());
+      final picture = recorder.endRecording();
+      final sticker = await picture.toImage(bounds.width.round(), bounds.height.round());
+      picture.dispose();
+      if (mounted) {
+        add(Sticker(
+            image: sticker,
+            pos: Offset(bounds.center.dx / size.width, bounds.center.dy / size.height),
+            scale: bounds.width / size.width / .3));
+      }
+    }
+    full.dispose();
+  }
+
+  Widget overlay(Size size, Widget child) {
+    final active = mode == 3;
+    Offset norm(Offset p) => Offset(p.dx / size.width, p.dy / size.height);
+    return GestureDetector(
+      onScaleStart: !active
+          ? null
+          : (d) {
+              if (lassoOn) {
+                lasso = [norm(d.localFocalPoint)];
+                return;
+              }
+              final at = norm(d.localFocalPoint);
+              // Nearest item under the finger; a second finger keeps the current one.
+              final near = [...layers]..sort((a, b) => (a.pos - at).distance.compareTo((b.pos - at).distance));
+              if (d.pointerCount == 1 && near.isNotEmpty) setState(() => selected = near.first);
+              baseScale = selected?.scale ?? 1;
+              baseAngle = selected?.angle ?? 0;
+            },
+      onScaleUpdate: !active
+          ? null
+          : (d) => setState(() {
+                if (lassoOn) {
+                  lasso = [...lasso, norm(d.localFocalPoint)];
+                  return;
+                }
+                final l = selected;
+                if (l == null) return;
+                l.pos += norm(d.focalPointDelta);
+                l.scale = (baseScale * d.scale).clamp(.2, 8.0);
+                l.angle = baseAngle + d.rotation;
+              }),
+      onScaleEnd: !active || !lassoOn ? null : (_) => cutLasso(),
+      child: CustomPaint(foregroundPainter: LayerPainter(layers, active ? selected : null, lasso), child: child),
+    );
+  }
+
+  Future<void> addText() async {
+    var text = '';
+    final ok = await showCupertinoDialog<bool>(
+      context: context,
+      builder: (c) => CupertinoAlertDialog(
+        title: const Text('Teks'),
+        content: CupertinoTextField(autofocus: true, maxLines: 3, minLines: 1, onChanged: (v) => text = v),
+        actions: [
+          CupertinoDialogAction(onPressed: () => Navigator.pop(c), child: const Text('Batal')),
+          CupertinoDialogAction(onPressed: () => Navigator.pop(c, true), child: const Text('Tambah')),
+        ],
+      ),
+    );
+    if (ok == true && text.trim().isNotEmpty && mounted) add(Sticker(text: text.trim()));
+  }
+
+  Future<void> addEmoji() async {
+    const all = ['😀 Senang', '😂 Tertawa', '😍 Suka', '😎 Keren', '❤️ Hati', '✨ Kilau', '🔥 Api', '🌸 Bunga'];
+    final emoji = await choose(context, 'Stiker', {for (final x in all) x: x.split(' ').first});
+    if (emoji != null && mounted) add(Sticker(text: emoji, scale: 2));
+  }
+
+  // Any photo can be a sticker; a transparent PNG keeps its shape.
+  Future<void> addPhoto() async {
+    final photos = library.where((a) => a.type == AssetType.image && !hidden.contains(a.id)).toList();
+    final asset = await showCupertinoModalPopup<AssetEntity>(
+      context: context,
+      builder: (c) => Container(
+        height: 360,
+        color: const Color(0xFF1C1C1E),
+        child: GridView.builder(
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 4, mainAxisSpacing: 2, crossAxisSpacing: 2),
+          itemCount: photos.length,
+          itemBuilder: (_, i) => GestureDetector(onTap: () => Navigator.pop(c, photos[i]), child: thumb(photos[i])),
+        ),
+      ),
+    );
+    if (asset == null || !mounted) return;
+    await report(context, () async {
+      final bytes = await (await asset.originFile)!.readAsBytes();
+      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 1000);
+      final frame = await codec.getNextFrame();
+      codec.dispose();
+      if (mounted) add(Sticker(image: frame.image));
+    });
+  }
+
+  Widget decorate() => Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          button(CupertinoIcons.textformat, addText),
+          button(CupertinoIcons.smiley, addEmoji),
+          button(CupertinoIcons.photo, addPhoto),
+          button(CupertinoIcons.lasso, () => setState(() => lassoOn = !lassoOn),
+              lassoOn ? yellow : CupertinoColors.white),
+          button(
+              CupertinoIcons.trash,
+              selected == null
+                  ? null
+                  : () => setState(() {
+                        layers.remove(selected);
+                        selected = null;
+                      })),
+        ]),
+        if (lassoOn) const Text('Lingkari bagian foto dengan jari', style: TextStyle(fontSize: 17)),
+        if (selected?.text != null) ...[
+          CupertinoSlidingSegmentedControl<int>(
+            groupValue: selected!.font,
+            onValueChanged: (v) => setState(() => selected!.font = v!),
+            children: {
+              for (final (i, f) in fonts.indexed)
+                i: Text(f.$1, style: TextStyle(fontFamily: f.$2, fontSize: 18))
+            },
+          ),
+          const SizedBox(height: 8),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            for (final c in const [0xFFFFFFFF, 0xFF000000, 0xFFFF453A, 0xFFFFD60A, 0xFF32D74B, 0xFF0A84FF, 0xFFFF64D2])
+              GestureDetector(
+                onTap: () => setState(() => selected!.color = Color(c)),
+                child: Container(
+                  width: 28,
+                  height: 28,
+                  margin: const EdgeInsets.symmetric(horizontal: 5),
+                  decoration: BoxDecoration(
+                      color: Color(c),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: CupertinoColors.systemGrey, width: 2)),
+                ),
+              ),
+          ]),
+        ],
+      ]);
 
   void dragStart(Offset p) {
     remember();
@@ -137,11 +331,19 @@ class _EditPageState extends State<EditPage> {
 
   static const yellow = Color(0xFFFFB800);
 
-  Widget picture(ui.Image img) => ColorFiltered(
-        colorFilter: ColorFilter.matrix(e.matrix),
-        child: Transform.flip(
-          flipX: e.flip,
-          child: RotatedBox(quarterTurns: e.turns, child: RawImage(image: img, fit: BoxFit.fill)),
+  Widget picture(ui.Image img) => ClipRect(
+        child: Transform.rotate(
+          angle: e.angle * pi / 180,
+          child: Transform.scale(
+            scale: cover(img),
+            child: ColorFiltered(
+              colorFilter: ColorFilter.matrix(e.matrix),
+              child: Transform.flip(
+                flipX: e.flip,
+                child: RotatedBox(quarterTurns: e.turns, child: RawImage(image: img, fit: BoxFit.fill)),
+              ),
+            ),
+          ),
         ),
       );
 
@@ -162,20 +364,20 @@ class _EditPageState extends State<EditPage> {
             );
           }
           final w = box.maxWidth / e.crop.width, h = box.maxHeight / e.crop.height;
-          return ClipRect(
+          return overlay(box.biggest, ClipRect(
             child: Stack(children: [
               Positioned(left: -e.crop.left * w, top: -e.crop.top * h, width: w, height: h, child: picture(img)),
             ]),
-          );
+          ));
         }),
       ),
     );
   }
 
   Widget button(IconData icon, VoidCallback? onTap, [Color color = CupertinoColors.white]) => CupertinoButton(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 5),
         onPressed: onTap,
-        child: Icon(icon, size: 26, color: onTap == null ? CupertinoColors.systemGrey : color),
+        child: Icon(icon, size: 36, color: onTap == null ? CupertinoColors.systemGrey : color),
       );
 
   static const tools = [
@@ -254,7 +456,7 @@ class _EditPageState extends State<EditPage> {
                             width: 2),
                   ),
                   child: value(t).abs() < .01
-                      ? Icon(tools[t].$2, size: 26, color: CupertinoColors.white)
+                      ? Icon(tools[t].$2, size: 36, color: CupertinoColors.white)
                       : Text('${(value(t) * 100).round()}',
                           style: const TextStyle(fontSize: 17, color: CupertinoColors.white)),
                 ),
@@ -274,12 +476,12 @@ class _EditPageState extends State<EditPage> {
 
   Widget filters(ui.Image img) => Center(
         child: SizedBox(
-          height: 90,
+          height: 104,
           child: ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 12),
             children: [
-              for (final (i, name) in ['Asli', 'Mono', 'Hangat', 'Dingin', 'Pudar'].indexed)
+              for (final (i, (name, _, _, _, _, _)) in presets.indexed)
                 GestureDetector(
                   onTap: () => change(e.copy(filter: i)),
                   child: Padding(
@@ -297,7 +499,7 @@ class _EditPageState extends State<EditPage> {
                       ),
                       const SizedBox(height: 4),
                       Text(name,
-                          style: TextStyle(fontSize: 12, color: i == e.filter ? yellow : CupertinoColors.white)),
+                          style: TextStyle(fontSize: 17, color: i == e.filter ? yellow : CupertinoColors.white)),
                     ]),
                   ),
                 ),
@@ -306,12 +508,22 @@ class _EditPageState extends State<EditPage> {
         ),
       );
 
-  Widget crop() => Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        button(CupertinoIcons.arrow_right_arrow_left,
-            () => change(e.copy(flip: !e.flip, crop: const Edit().crop))),
-        const SizedBox(width: 32),
-        button(CupertinoIcons.rotate_right,
-            () => change(e.copy(turns: (e.turns + (e.flip ? 3 : 1)) % 4, crop: const Edit().crop))),
+  Widget crop() => Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          button(CupertinoIcons.arrow_right_arrow_left,
+              () => change(e.copy(flip: !e.flip, crop: const Edit().crop))),
+          const SizedBox(width: 32),
+          button(CupertinoIcons.rotate_right,
+              () => change(e.copy(turns: (e.turns + (e.flip ? 3 : 1)) % 4, crop: const Edit().crop))),
+        ]),
+        Text('${e.angle.round()}°', style: const TextStyle(fontSize: 18, color: yellow)),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (_) => remember(),
+          onHorizontalDragUpdate: (d) =>
+              setState(() => e = e.copy(angle: (e.angle - d.delta.dx / 4).clamp(-45.0, 45.0))),
+          child: CustomPaint(size: const Size(double.infinity, 40), painter: RulerPainter(e.angle / 45)),
+        ),
       ]);
 
   @override
@@ -321,6 +533,7 @@ class _EditPageState extends State<EditPage> {
       ('Sesuaikan', CupertinoIcons.timer),
       ('Filter', CupertinoIcons.color_filter),
       ('Potong', CupertinoIcons.crop_rotate),
+      ('Teks', CupertinoIcons.textformat),
     ];
     return CupertinoTheme(
       data: CupertinoTheme.of(context).copyWith(brightness: Brightness.dark),
@@ -330,7 +543,7 @@ class _EditPageState extends State<EditPage> {
           backgroundColor: CupertinoColors.black,
           child: SafeArea(
             child: DefaultTextStyle(
-              style: const TextStyle(fontFamily: 'Inter', color: CupertinoColors.white, fontSize: 16),
+              style: const TextStyle(fontFamily: 'Inter', color: CupertinoColors.white, fontSize: 22),
               child: Column(children: [
                 Row(children: [
                   CupertinoButton(
@@ -339,18 +552,22 @@ class _EditPageState extends State<EditPage> {
                   button(CupertinoIcons.arrow_uturn_left, history.isEmpty ? null : undo),
                   button(CupertinoIcons.arrow_uturn_right, future.isEmpty ? null : redo),
                   const Spacer(),
-                  if (history.isNotEmpty)
+                  if (dirty)
                     CupertinoButton(
                         padding: EdgeInsets.zero,
-                        onPressed: () => change(const Edit()),
+                        onPressed: () {
+                          layers.clear();
+                          selected = null;
+                          change(const Edit());
+                        },
                         child: const Text('Reset', style: TextStyle(color: CupertinoColors.white))),
                   saving
                       ? const Padding(padding: EdgeInsets.all(16), child: CupertinoActivityIndicator())
                       : CupertinoButton(
-                          onPressed: img == null || history.isEmpty ? null : save,
+                          onPressed: img == null || !dirty ? null : save,
                           child: Text('Selesai',
                               style: TextStyle(
-                                  color: history.isEmpty ? CupertinoColors.systemGrey : yellow,
+                                  color: !dirty ? CupertinoColors.systemGrey : yellow,
                                   fontWeight: FontWeight.w600))),
                 ]),
                 if (img == null)
@@ -365,31 +582,32 @@ class _EditPageState extends State<EditPage> {
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                           decoration: BoxDecoration(color: const Color(0xFF2C2C2E), borderRadius: BorderRadius.circular(5)),
                           child: Text(tools[tool].$1.toUpperCase(),
-                              style: const TextStyle(fontSize: 13, letterSpacing: 1.2)),
+                              style: const TextStyle(fontSize: 18, letterSpacing: 1.2)),
                         ),
                     ]),
                   ),
                   SizedBox(
-                    height: 140,
+                    height: 184,
                     child: AnimatedSwitcher(
                       duration: const Duration(milliseconds: 200),
                       child: KeyedSubtree(
-                          key: ValueKey(mode), child: [adjust(), filters(img), crop()][mode]),
+                          key: ValueKey(mode), child: [adjust(), filters(img), crop(), decorate()][mode]),
                     ),
                   ),
                   Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
                     for (final (i, (name, icon)) in tabs.indexed)
                       CupertinoButton(
+                        padding: EdgeInsets.zero,
                         onPressed: () => setState(() => mode = i),
                         child: Column(children: [
                           Icon(CupertinoIcons.arrowtriangle_down_fill,
                               size: 9, color: i == mode ? yellow : const Color(0x00000000)),
                           const SizedBox(height: 6),
-                          Icon(icon, size: 28, color: i == mode ? CupertinoColors.white : CupertinoColors.systemGrey),
+                          Icon(icon, size: 39, color: i == mode ? CupertinoColors.white : CupertinoColors.systemGrey),
                           const SizedBox(height: 2),
                           Text(name,
                               style: TextStyle(
-                                  fontSize: 12,
+                                  fontSize: 17,
                                   fontWeight: FontWeight.w600,
                                   color: i == mode ? CupertinoColors.white : CupertinoColors.systemGrey)),
                         ]),

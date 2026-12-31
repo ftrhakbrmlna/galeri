@@ -19,6 +19,7 @@ import 'trim.dart';
 import 'duplicates.dart';
 import 'sharesheet.dart';
 import 'settings.dart';
+import 'collage.dart';
 import 'package:flutter/services.dart';
 
 final screen = GlobalKey();
@@ -26,6 +27,7 @@ final screen = GlobalKey();
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initStore();
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 160 << 20;
   final launch = await files.invokeMapMethod<String, dynamic>('launch');
   if (launch != null && launch['action'] == 'pick') picking = launch['type'] as String;
   const t = TextStyle(fontFamily: 'Inter', color: CupertinoColors.label, fontSize: 17);
@@ -41,7 +43,7 @@ Future<void> main() async {
         textStyle: t,
         navTitleTextStyle: t.copyWith(fontWeight: FontWeight.w600),
         navLargeTitleTextStyle: t.copyWith(fontSize: 34, fontWeight: FontWeight.w700),
-        actionTextStyle: t.copyWith(color: CupertinoColors.activeBlue),
+        actionTextStyle: t.copyWith(color: CupertinoColors.activeBlue, fontSize: 23),
       ),
     ),
     builder: (_, child) => RepaintBoundary(key: screen, child: child),
@@ -63,8 +65,19 @@ final navigator = GlobalKey<NavigatorState>();
 Future<void> share(Iterable<AssetEntity> items) async {
   final list = items.toList();
   if (list.isEmpty) return;
-  await showCupertinoModalPopup<void>(
-      context: navigator.currentState!.overlay!.context, builder: (_) => ShareSheet(list));
+  await showGeneralDialog<void>(
+    context: navigator.currentState!.overlay!.context,
+    barrierDismissible: true,
+    barrierLabel: 'Tutup',
+    barrierColor: const Color(0x88000000),
+    transitionDuration: const Duration(milliseconds: 430),
+    pageBuilder: (_, __, ___) => Align(alignment: Alignment.bottomCenter, child: ShareSheet(list)),
+    transitionBuilder: (_, anim, __, child) => SlideTransition(
+      position: Tween(begin: const Offset(0, 1), end: Offset.zero)
+          .animate(CurvedAnimation(parent: anim, curve: const Cubic(.32, .72, 0, 1), reverseCurve: Curves.easeInCubic)),
+      child: child,
+    ),
+  );
 }
 
 class Home extends StatefulWidget {
@@ -85,7 +98,7 @@ class _HomeState extends State<Home> {
       tab = i;
       switching = true;
     });
-    await Future<void>.delayed(const Duration(milliseconds: 220));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
     if (mounted && me == switches) setState(() => switching = false);
   }
   late final AppLifecycleListener life;
@@ -188,12 +201,7 @@ class _HomeState extends State<Home> {
                 opacity: tab == i ? 1 : 0,
                 duration: const Duration(milliseconds: 180),
                 curve: Curves.easeOut,
-                child: AnimatedSlide(
-                  offset: Offset(0, tab == i ? 0 : .015),
-                  duration: const Duration(milliseconds: 180),
-                  curve: Curves.easeOutCubic,
-                  child: page,
-                ),
+                child: page,
               ),
             ),
           ),
@@ -279,7 +287,7 @@ class _HomeState extends State<Home> {
           ),
         ),
         Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        Text('${items.length}', style: const TextStyle(fontSize: 13, color: CupertinoColors.systemGrey)),
+        Text('${items.length}', style: const TextStyle(fontSize: 18, color: CupertinoColors.systemGrey)),
       ]),
     );
   }
@@ -299,15 +307,20 @@ class _HomeState extends State<Home> {
     return CustomScrollView(
       physics: const BouncingScrollPhysics(),
       slivers: [
-        CupertinoSliverNavigationBar(
-          largeTitle: const Text('Collections'),
-          trailing: CupertinoButton(
-            padding: EdgeInsets.zero,
-            onPressed: () => Navigator.of(context).push(FastRoute<void>(builder: (_) => const SettingsPage())),
-            child: const Icon(CupertinoIcons.settings),
-          ),
-        ),
+        const CupertinoSliverNavigationBar(largeTitle: Text('Collections')),
         SliverList.list(children: [
+          CupertinoListTile(
+            leading: const Icon(CupertinoIcons.settings),
+            title: const Text('Pengaturan'),
+            trailing: const CupertinoListTileChevron(),
+            onTap: () => Navigator.of(context).push(FastRoute<void>(builder: (_) => const SettingsPage())),
+          ),
+          CupertinoListTile(
+            leading: const Icon(CupertinoIcons.square_grid_2x2),
+            title: const Text('Buat Kolase'),
+            trailing: const CupertinoListTileChevron(),
+            onTap: () => Navigator.of(context).push(FastRoute<void>(builder: (_) => const PickPage())),
+          ),
           row('Favorit', CupertinoIcons.heart, () async => all.where((a) => favorites.value.contains(a.id)).toList()),
           row('Video', CupertinoIcons.videocam, () async => all.where((a) => a.type == AssetType.video).toList()),
           row('Disembunyikan', CupertinoIcons.eye_slash, () async => all.where((a) => hidden.contains(a.id)).toList(), secret: true),
@@ -469,7 +482,7 @@ class _GalleryState extends State<Gallery> {
             onPointerCancel: lift,
             child: CustomScrollView(
               controller: scroll,
-              cacheExtent: 0,
+              cacheExtent: 700,
               physics: pointers.length > 1 ? const NeverScrollableScrollPhysics() : const BouncingScrollPhysics(),
               slivers: [
                 CupertinoSliverNavigationBar(
@@ -558,9 +571,8 @@ class _GalleryState extends State<Gallery> {
         },
       );
 
-  Widget tile(BuildContext context, List<AssetEntity> items, AssetEntity a) => FadeUp(
+  Widget tile(BuildContext context, List<AssetEntity> items, AssetEntity a) => MetaData(
         key: ValueKey(a.id),
-        child: MetaData(
         metaData: a,
         behavior: HitTestBehavior.opaque,
         child: Press(
@@ -582,20 +594,20 @@ class _GalleryState extends State<Gallery> {
               right: 4,
               bottom: 4,
               child: Text('${a.duration ~/ 60}:${(a.duration % 60).toString().padLeft(2, '0')}',
-                  style: const TextStyle(fontSize: 12, color: CupertinoColors.white, shadows: [Shadow(blurRadius: 4)])),
+                  style: const TextStyle(fontSize: 17, color: CupertinoColors.white, shadows: [Shadow(blurRadius: 4)])),
             ),
           if (isGif(a))
             const Positioned(
               left: 4,
               bottom: 4,
               child: Text('GIF',
-                  style: TextStyle(fontSize: 12, color: CupertinoColors.white, shadows: [Shadow(blurRadius: 4)])),
+                  style: TextStyle(fontSize: 17, color: CupertinoColors.white, shadows: [Shadow(blurRadius: 4)])),
             ),
           if (picked?.contains(a.id) ?? false)
             const Align(alignment: Alignment.topRight,
                 child: Icon(CupertinoIcons.check_mark_circled_solid, color: CupertinoColors.activeBlue)),
         ]),
-      )));
+      ));
 }
 
 Future<void> menu(BuildContext context, AssetEntity a, String? album, Alignment origin) async {
@@ -628,7 +640,7 @@ Future<void> menu(BuildContext context, AssetEntity a, String? album, Alignment 
               height: 44,
               padding: const EdgeInsets.symmetric(horizontal: 16),
               decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0x33FFFFFF), width: .5))),
-              child: Row(children: [Expanded(child: Text(label, style: TextStyle(color: color))), Icon(icon, color: color, size: 20)]),
+              child: Row(children: [Expanded(child: Text(label, style: TextStyle(color: color))), Icon(icon, color: color, size: 28)]),
             ),
           );
       return DefaultTextStyle(
@@ -713,7 +725,20 @@ class _ViewerState extends State<Viewer> {
   Offset drag = Offset.zero;
   late final items = [...widget.items];
   late final strip = ScrollController(initialScrollOffset: widget.index * 32.0);
-  bool scrubbing = false;
+  bool scrubbing = false, settled = false;
+  Animation<double>? opening;
+
+  void opened(AnimationStatus status) {
+    if (status == AnimationStatus.completed && mounted) setState(() => settled = true);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (opening != null) return;
+    opening = ModalRoute.of(context)?.animation?..addStatusListener(opened);
+    settled = opening?.isCompleted ?? true;
+  }
 
   @override
   void initState() {
@@ -737,6 +762,7 @@ class _ViewerState extends State<Viewer> {
   @override
   void dispose() {
     changed.removeListener(sync);
+    opening?.removeStatusListener(opened);
     page.dispose();
     strip.dispose();
     zoom.dispose();
@@ -766,7 +792,7 @@ class _ViewerState extends State<Viewer> {
               ? VideoView(asset: a)
               : Stack(fit: StackFit.expand, children: [
                   thumb(a),
-                  Image(
+                  if (settled) Image(
                     image: AssetEntityImageProvider(a,
                         isOriginal: isGif(a), thumbnailSize: isGif(a) ? null : const ThumbnailSize(1440, 2560)),
                     fit: BoxFit.cover,
@@ -797,7 +823,7 @@ class _ViewerState extends State<Viewer> {
     Widget action(IconData icon, VoidCallback? onTap) => CupertinoButton(
           padding: const EdgeInsets.symmetric(horizontal: 14),
           onPressed: onTap,
-          child: Icon(icon, size: 26, color: onTap == null ? CupertinoColors.systemGrey : ink),
+          child: Icon(icon, size: 36, color: onTap == null ? CupertinoColors.systemGrey : ink),
         );
     Widget pill(List<Widget> children) => Container(
           height: 54,
@@ -833,8 +859,8 @@ class _ViewerState extends State<Viewer> {
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 24),
                       child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                        Text(day, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                        Text(time, style: const TextStyle(fontSize: 12)),
+                        Text(day, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w600)),
+                        Text(time, style: const TextStyle(fontSize: 17)),
                       ]),
                     ),
                   ]),

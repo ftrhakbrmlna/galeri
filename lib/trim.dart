@@ -93,7 +93,7 @@ class _TrimPageState extends State<TrimPage> {
   @override
   Widget build(BuildContext context) {
     final p = player;
-    const white = TextStyle(fontFamily: 'Inter', color: CupertinoColors.white, fontSize: 15);
+    const white = TextStyle(fontFamily: 'Inter', color: CupertinoColors.white, fontSize: 21);
     const yellow = Color(0xFFFFB800);
     return CupertinoPageScaffold(
       backgroundColor: CupertinoColors.black,

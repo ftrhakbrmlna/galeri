@@ -1,6 +1,5 @@
 import 'dart:math';
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/services.dart';
 
 const grey = Color(0x2A808080);
 
@@ -57,25 +56,19 @@ class _DeferredState extends State<Deferred> {
   Animation<double>? anim;
   bool ready = false;
 
-  void status(AnimationStatus s) {
-    if (s == AnimationStatus.completed && !ready) setState(() => ready = true);
-  }
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (anim != null) return;
     anim = ModalRoute.of(context)?.animation;
-    if (anim == null || anim!.isCompleted) {
-      ready = true;
-    } else {
-      anim!.addStatusListener(status);
-    }
+    // Half a second of skeleton, then the real page.
+    Future<void>.delayed(const Duration(milliseconds: 500), () {
+      if (mounted) setState(() => ready = true);
+    });
   }
 
   @override
   void dispose() {
-    anim?.removeStatusListener(status);
     super.dispose();
   }
 
@@ -126,7 +119,6 @@ class BottomBar extends StatelessWidget {
     void at(double x) {
       final i = (x ~/ w).clamp(0, 2);
       if (i == tab) return;
-      HapticFeedback.selectionClick();
       onSelect(i);
     }
 
@@ -149,7 +141,7 @@ class BottomBar extends StatelessWidget {
             child: Stack(children: [
               AnimatedPositioned(
                 duration: const Duration(milliseconds: 360),
-                curve: Curves.easeOutBack,
+                curve: Curves.easeOutCubic,
                 left: w * tab,
                 top: 0,
                 bottom: 0,
@@ -162,9 +154,9 @@ class BottomBar extends StatelessWidget {
                   SizedBox(
                     width: w,
                     child: AnimatedScale(
-                      scale: i == tab ? 1.07 : 1,
+                      scale: 1,
                       duration: const Duration(milliseconds: 300),
-                      curve: Curves.easeOutBack,
+                      curve: Curves.easeOutCubic,
                       child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                         Icon(icon, size: 31, color: i == tab ? CupertinoColors.activeBlue : CupertinoColors.white),
                         Text(label,

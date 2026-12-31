@@ -86,7 +86,7 @@ class _DuplicatesPageState extends State<DuplicatesPage> {
       const Padding(
         padding: EdgeInsets.all(8),
         child: Text('Ketuk salinan yang mau dibuang. Satu di tiap grup selalu disisakan.',
-            textAlign: TextAlign.center, style: TextStyle(fontSize: 13)),
+            textAlign: TextAlign.center, style: TextStyle(fontSize: 18)),
       ),
       Expanded(
         child: ListView.builder(
