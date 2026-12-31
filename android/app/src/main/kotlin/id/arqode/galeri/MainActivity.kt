@@ -12,7 +12,16 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.media.MediaMetadataRetriever
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.effect.Presentation
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.Effects
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.ExportException
@@ -43,6 +52,8 @@ import java.io.OutputStream
 import java.security.MessageDigest
 import java.nio.ByteBuffer
 import kotlin.concurrent.thread
+
+class CleanProvider : FileProvider()
 
 @UnstableApi
 class MainActivity : FlutterActivity() {
@@ -242,11 +253,28 @@ class MainActivity : FlutterActivity() {
                         }
                     runOnUiThread { result.success(apps) }
                 }
-                "send" -> {
+                "clean" -> thread {
+                    try {
+                        val videos = call.argument<List<Boolean>>("videos")!!
+                        val paths = call.argument<List<String>>("ids")!!.mapIndexed { i, id ->
+                            (if (videos[i]) cleanedVideo(id) else cleaned(id)).path
+                        }
+                        runOnUiThread { result.success(paths) }
+                    } catch (e: Throwable) {
+                        runOnUiThread { result.error("clean", e.message, null) }
+                    }
+                }
+                "send" -> thread {
                     try {
                         val ids = call.argument<List<String>>("ids")!!
                         val videos = call.argument<List<Boolean>>("videos")!!
-                        val uris = ArrayList(ids.indices.map { mediaUri(ids[it], videos[it]) })
+                        val strip = call.argument<Boolean>("clean") == true
+                        // Never fall back to the original: that would leak the location silently.
+                        val uris = ArrayList(ids.indices.map {
+                            if (strip) FileProvider.getUriForFile(
+                                this, "$packageName.clean", if (videos[it]) cleanedVideo(ids[it]) else cleaned(ids[it]))
+                            else mediaUri(ids[it], videos[it])
+                        })
                         val intent = sendIntent(uris.size > 1, call.argument<String>("mime")!!)
                             .setClassName(call.argument<String>("pkg")!!, call.argument<String>("name")!!)
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -255,10 +283,16 @@ class MainActivity : FlutterActivity() {
                         val clip = ClipData.newUri(contentResolver, "media", uris[0])
                         uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
                         intent.clipData = clip
-                        startActivity(intent)
-                        result.success(null)
-                    } catch (e: Exception) {
-                        result.error("send", e.message, null)
+                        runOnUiThread {
+                            try {
+                                startActivity(intent)
+                                result.success(null)
+                            } catch (e: Exception) {
+                                result.error("send", e.message, null)
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        runOnUiThread { result.error("send", e.message, null) }
                     }
                 }
                 "pdf" -> thread {
@@ -281,6 +315,39 @@ class MainActivity : FlutterActivity() {
                     pending = result
                     startActivityForResult(
                         Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 4)
+                }
+                "compress" -> {
+                    val id = call.argument<String>("id")!!
+                    if (!call.argument<Boolean>("video")!!) {
+                        thread {
+                            try {
+                                val path = jpegCopy(id, 2560, 75, File(cacheDir, "small_$id.jpg")).path
+                                runOnUiThread { result.success(path) }
+                            } catch (e: Throwable) {
+                                runOnUiThread { result.error("compress", e.message, null) }
+                            }
+                        }
+                    } else {
+                        val out = File(cacheDir, "small_$id.mp4")
+                        val item = EditedMediaItem.Builder(MediaItem.fromUri(mediaUri(id, true)))
+                            .setEffects(Effects(listOf(), listOf(Presentation.createForHeight(call.argument<Int>("height")!!))))
+                            .build()
+                        Transformer.Builder(this).setVideoMimeType(MimeTypes.VIDEO_H264)
+                            .addListener(object : Transformer.Listener {
+                                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                                    result.success(out.path)
+                                }
+
+                                override fun onError(
+                                    composition: Composition, exportResult: ExportResult, exportException: ExportException
+                                ) {
+                                    out.delete()
+                                    result.error("compress", exportException.message, null)
+                                }
+                            })
+                            .build()
+                            .start(item, out.path)
+                    }
                 }
                 else -> result.notImplemented()
             }
@@ -335,6 +402,80 @@ class MainActivity : FlutterActivity() {
             override fun onAuthenticationSucceeded(auth: BiometricPrompt.AuthenticationResult?) = finish(true)
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) = finish(false)
         })
+    }
+
+    // Re-encoding drops all metadata, location included; rotation is applied to the pixels.
+    private fun jpegCopy(id: String, maxSide: Int, quality: Int, out: File): File {
+        val source = ImageDecoder.createSource(contentResolver, mediaUri(id, false))
+        val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val k = minOf(1f, maxSide.toFloat() / maxOf(info.size.width, info.size.height))
+            decoder.setTargetSize((info.size.width * k).toInt(), (info.size.height * k).toInt())
+        }
+        out.parentFile?.mkdirs()
+        out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }
+        bitmap.recycle()
+        return out
+    }
+
+    private fun cleaned(id: String): File = jpegCopy(id, 8192, 95, File(cacheDir, "clean/foto_$id.jpg"))
+
+    // Copies audio and video samples into a new file without re-encoding; the location stays behind.
+    private fun cleanedVideo(id: String): File {
+        val uri = mediaUri(id, true)
+        val out = File(cacheDir, "clean/video_$id.mp4")
+        out.parentFile?.mkdirs()
+        // Old copies are large, so drop those older than a day.
+        out.parentFile?.listFiles()
+            ?.filter { System.currentTimeMillis() - it.lastModified() > 86_400_000 }
+            ?.forEach { it.delete() }
+        val extractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        try {
+            extractor.setDataSource(this, uri, null)
+            val mux = MediaMuxer(out.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = mux
+            val meta = MediaMetadataRetriever()
+            try {
+                meta.setDataSource(this, uri)
+                mux.setOrientationHint(
+                    meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toInt() ?: 0)
+            } finally {
+                meta.release()
+            }
+            val tracks = mutableMapOf<Int, Int>()
+            var size = 8 shl 20
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME)!!
+                // Other tracks are metadata, which can hold GPS data.
+                if (!mime.startsWith("video/") && !mime.startsWith("audio/")) continue
+                tracks[i] = mux.addTrack(format)
+                extractor.selectTrack(i)
+                if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    size = maxOf(size, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
+                }
+            }
+            mux.start()
+            val buffer = ByteBuffer.allocate(size)
+            val info = MediaCodec.BufferInfo()
+            while (true) {
+                val n = extractor.readSampleData(buffer, 0)
+                if (n < 0) break
+                val key = extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
+                info.set(0, n, extractor.sampleTime, if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                mux.writeSampleData(tracks[extractor.sampleTrackIndex]!!, buffer, info)
+                extractor.advance()
+            }
+            mux.stop()
+            return out
+        } catch (e: Throwable) {
+            out.delete()
+            throw e
+        } finally {
+            muxer?.release()
+            extractor.release()
+        }
     }
 
     private fun sendIntent(multiple: Boolean, mime: String) =

@@ -39,6 +39,8 @@ class _ShareSheetState extends State<ShareSheet> {
   final pages = PageController(viewportFraction: .62);
   final cache = <String, Future<List<Map<Object?, Object?>>?>>{};
 
+  bool clean = prefs.getBool('clean') ?? false;
+
   List<AssetEntity> get chosen => widget.items.where((a) => picked.contains(a.id)).toList();
   bool get onlyImages => chosen.every((a) => a.type == AssetType.image);
   String get mime => onlyImages ? 'image/*' : (chosen.every((a) => a.type == AssetType.video) ? 'video/*' : '*/*');
@@ -56,6 +58,7 @@ class _ShareSheetState extends State<ShareSheet> {
         'ids': [for (final a in chosen) a.id],
         'videos': [for (final a in chosen) a.type == AssetType.video],
         'mime': mime,
+        'clean': clean,
         'pkg': app['pkg'],
         'name': app['name'],
       }));
@@ -68,6 +71,12 @@ class _ShareSheetState extends State<ShareSheet> {
   Future<void> system() => report(context, () async {
         final list = <XFile>[];
         for (final a in chosen) {
+          if (clean) {
+            final paths = await files.invokeListMethod<String>(
+                'clean', {'ids': [a.id], 'videos': [a.type == AssetType.video]});
+            list.add(XFile(paths!.first));
+            continue;
+          }
           final f = await a.originFile;
           if (f != null) list.add(XFile(f.path));
         }
@@ -183,6 +192,19 @@ class _ShareSheetState extends State<ShareSheet> {
                     ],
                   ),
                 ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+                child: Row(children: [
+                  const Expanded(child: Text('Hapus lokasi')),
+                  CupertinoSwitch(
+                    value: clean,
+                    onChanged: (v) {
+                      setState(() => clean = v);
+                      prefs.setBool('clean', v);
+                    },
+                  ),
+                ]),
               ),
               if (list.length == 1 && onlyImages)
                 action('Salin Foto', CupertinoIcons.doc_on_doc,

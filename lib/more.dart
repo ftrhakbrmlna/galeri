@@ -30,24 +30,132 @@ class SearchPage extends StatefulWidget {
   State<SearchPage> createState() => _SearchPageState();
 }
 
+const _bulan = ['januari', 'februari', 'maret', 'april', 'mei', 'juni', 'juli', 'agustus', 'september',
+  'oktober', 'november', 'desember'];
+
+/// Reads 5/1/2026, 05-01-2026, 1/2026, 2026, 5 januari or jan 2026. Null when q is not a date.
+bool? dateMatch(DateTime d, String q) {
+  int? day, month, year;
+  final nums = <int>[];
+  for (final w in q.split(RegExp(r'[\s/-]+'))) {
+    final m = w.length < 3 ? -1 : _bulan.indexWhere((x) => x.startsWith(w));
+    if (m >= 0 && month == null) {
+      month = m + 1;
+    } else {
+      final n = int.tryParse(w);
+      if (n == null) return null;
+      nums.add(n);
+    }
+  }
+  if (nums.isNotEmpty && nums.last >= 1000) year = nums.removeLast();
+  if (nums.length > (month == null ? 2 : 1)) return null;
+  if (month != null) {
+    if (nums.length == 1) day = nums[0];
+  } else if (nums.length == 2) {
+    day = nums[0];
+    month = nums[1];
+  } else if (nums.length == 1) {
+    if (year == null) return null;
+    month = nums[0];
+  } else if (year == null) {
+    return null;
+  }
+  return (day == null || d.day == day) && (month == null || d.month == month) && (year == null || d.year == year);
+}
+
 class _SearchPageState extends State<SearchPage> {
   String q = '';
+  DateTime? from, to;
 
   bool match(AssetEntity a) {
     final d = a.createDateTime;
+    final day = DateTime(d.year, d.month, d.day);
+    if (from != null && day.isBefore(from!)) return false;
+    if (to != null && day.isAfter(to!)) return false;
+    if (q.isEmpty || dateMatch(d, q) == true) return true;
     final names = albums.entries.where((e) => e.value.contains(a.id)).map((e) => e.key).join(' ');
-    return '${a.title} ${a.relativePath} $names ${d.day}/${d.month}/${d.year}'.toLowerCase().contains(q);
+    return '${a.title} ${a.relativePath} $names'.toLowerCase().contains(q);
   }
 
-  @override
-  Widget build(BuildContext context) => CupertinoPageScaffold(
-        navigationBar: CupertinoNavigationBar(
-          middle: CupertinoSearchTextField(onChanged: (v) => setState(() => q = v.trim().toLowerCase())),
-        ),
+  Future<void> pick(bool start) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final now = DateTime.now();
+    var value = (start ? from : to) ?? now;
+    final ok = await showCupertinoModalPopup<bool>(
+      context: context,
+      builder: (context) => Container(
+        height: 300,
+        color: CupertinoColors.systemBackground.resolveFrom(context),
         child: SafeArea(
-          child: Gallery(title: 'Hasil', empty: q.isEmpty ? 'Ketik nama file, album, atau tanggal' : 'Tidak ada hasil', items: q.isEmpty ? const [] : widget.all.where(match).toList()),
+          top: false,
+          child: Column(children: [
+            Align(
+              alignment: Alignment.centerRight,
+              child: CupertinoButton(onPressed: () => Navigator.pop(context, true), child: const Text('Selesai')),
+            ),
+            Expanded(
+              child: CupertinoDatePicker(
+                mode: CupertinoDatePickerMode.date,
+                dateOrder: DatePickerDateOrder.dmy,
+                initialDateTime: value,
+                minimumYear: 1970,
+                maximumYear: now.year,
+                onDateTimeChanged: (v) => value = v,
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      final picked = DateTime(value.year, value.month, value.day);
+      start ? from = picked : to = picked;
+      // Picked the wrong way round: swap.
+      if (from != null && to != null && from!.isAfter(to!)) {
+        final first = to;
+        to = from;
+        from = first;
+      }
+    });
+  }
+
+  Widget dateButton(String label, DateTime? d, bool start) => Expanded(
+        child: CupertinoButton(
+          onPressed: () => pick(start),
+          child: Text(d == null ? label : '${d.day}/${d.month}/${d.year}'),
         ),
       );
+
+  @override
+  Widget build(BuildContext context) {
+    final idle = q.isEmpty && from == null && to == null;
+    return CupertinoPageScaffold(
+      navigationBar: CupertinoNavigationBar(
+        middle: CupertinoSearchTextField(onChanged: (v) => setState(() => q = v.trim().toLowerCase())),
+      ),
+      child: SafeArea(
+        child: Column(children: [
+          Row(children: [
+            dateButton('Dari tanggal', from, true),
+            dateButton('Sampai tanggal', to, false),
+            if (from != null || to != null)
+              CupertinoButton(
+                onPressed: () => setState(() => from = to = null),
+                child: const Icon(CupertinoIcons.clear_circled_solid, semanticLabel: 'Hapus filter tanggal'),
+              ),
+          ]),
+          Expanded(
+            child: Gallery(
+              title: 'Hasil',
+              empty: idle ? 'Ketik nama file, album, atau tanggal' : 'Tidak ada hasil',
+              items: idle ? const [] : widget.all.where(match).toList(),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
 }
 
 class WallpaperPage extends StatefulWidget {
