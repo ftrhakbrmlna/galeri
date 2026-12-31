@@ -425,7 +425,7 @@ class _EditPageState extends State<EditPage> {
       final ax = left ? c.right : c.left, ay = top ? c.bottom : c.top;
       final gx = left ? -d.dx : d.dx, gy = (top ? -d.dy : d.dy) * n;
       final most = min(left ? ax : 1 - ax, (top ? ay : 1 - ay) * n);
-      final w = (c.width + (gx.abs() > gy.abs() ? gx : gy)).clamp(min(.1, most), most), h = w / n;
+      final w = (c.width + (gx.abs() > gy.abs() ? gx : gy)).clamp(min(.1, most), most).toDouble(), h = w / n;
       c = Rect.fromLTWH(left ? ax - w : ax, top ? ay - h : ay, w, h);
     } else {
       final left = corner!.isEven, top = corner! < 2;

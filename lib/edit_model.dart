@@ -36,7 +36,6 @@ class Edit {
     final exposure = pow(2, x).toDouble();
     final tone = [1 + .15 * warm, 1 - .15 * hue, 1 - .15 * warm];
     const lum = [.2126, .7152, .0722];
-    final gain = [filter == 2 ? 1.1 : (filter == 3 ? .9 : 1.0), 1.0, filter == 2 ? .9 : (filter == 3 ? 1.1 : 1.0)];
     return [
       for (var r = 0; r < 3; r++) ...[
         for (var k = 0; k < 3; k++) (lum[k] * (1 - sat) + (k == r ? sat : 0)) * con * exposure * tone[r],

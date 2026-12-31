@@ -8,7 +8,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: 17}
       - uses: subosito/flutter-action@v2
-        with: {channel: stable}
+        with: {channel: stable, flutter-version: '3.50.4'}
       - run: flutter create --platforms=android --org id.arqode --project-name galeri .
       - run: |
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 28/' android/app/build.gradle.kts
