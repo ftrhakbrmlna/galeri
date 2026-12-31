@@ -18,6 +18,7 @@ import 'slideshow.dart';
 import 'trim.dart';
 import 'duplicates.dart';
 import 'sharesheet.dart';
+import 'settings.dart';
 import 'package:flutter/services.dart';
 
 final screen = GlobalKey();
@@ -28,11 +29,14 @@ Future<void> main() async {
   final launch = await files.invokeMapMethod<String, dynamic>('launch');
   if (launch != null && launch['action'] == 'pick') picking = launch['type'] as String;
   const t = TextStyle(fontFamily: 'Inter', color: CupertinoColors.label, fontSize: 17);
-  runApp(CupertinoApp(
+  runApp(ValueListenableBuilder(
+    valueListenable: themeMode,
+    builder: (_, mode, __) => CupertinoApp(
     debugShowCheckedModeBanner: false,
     title: 'Kala',
     navigatorKey: navigator,
     theme: CupertinoThemeData(
+      brightness: const [null, Brightness.light, Brightness.dark][mode],
       textTheme: CupertinoTextThemeData(
         textStyle: t,
         navTitleTextStyle: t.copyWith(fontWeight: FontWeight.w600),
@@ -44,7 +48,7 @@ Future<void> main() async {
     home: launch != null && launch['action'] == 'view' && launch['uri'] != null
         ? External(Uri.parse(launch['uri'] as String), video: launch['type'] == 'video')
         : (picking != null ? const Home() : const Splash(Home())),
-  ));
+  )));
 }
 
 void toggleFav(String id) {
@@ -295,7 +299,14 @@ class _HomeState extends State<Home> {
     return CustomScrollView(
       physics: const BouncingScrollPhysics(),
       slivers: [
-        const CupertinoSliverNavigationBar(largeTitle: Text('Collections')),
+        CupertinoSliverNavigationBar(
+          largeTitle: const Text('Collections'),
+          trailing: CupertinoButton(
+            padding: EdgeInsets.zero,
+            onPressed: () => Navigator.of(context).push(FastRoute<void>(builder: (_) => const SettingsPage())),
+            child: const Icon(CupertinoIcons.settings),
+          ),
+        ),
         SliverList.list(children: [
           row('Favorit', CupertinoIcons.heart, () async => all.where((a) => favorites.value.contains(a.id)).toList()),
           row('Video', CupertinoIcons.videocam, () async => all.where((a) => a.type == AssetType.video).toList()),
@@ -335,7 +346,7 @@ class Gallery extends StatefulWidget {
 }
 
 class _GalleryState extends State<Gallery> {
-  int cols = 4, filter = 0;
+  int cols = prefs.getInt('cols') ?? 4, filter = 0;
   final pointers = <int, Offset>{};
   double? start;
   Set<String>? picked;

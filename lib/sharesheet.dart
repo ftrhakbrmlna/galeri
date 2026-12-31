@@ -5,6 +5,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:share_plus/share_plus.dart';
 import 'motion.dart';
 import 'store.dart';
+import 'collage.dart';
 import 'ui.dart';
 
 class ShareSheet extends StatefulWidget {
@@ -164,6 +165,9 @@ class _ShareSheetState extends State<ShareSheet> {
               action('Tambah ke Album', CupertinoIcons.rectangle_stack_badge_plus,
                   () => addToAlbum(context, [for (final a in list) a.id])),
               if (onlyImages) action('Simpan sebagai PDF', CupertinoIcons.doc_richtext, pdf),
+              if (onlyImages && list.length > 1 && list.length <= 9)
+                action('Buat Kolase', CupertinoIcons.square_grid_2x2,
+                    () => Navigator.of(context).push(FastRoute<void>(builder: (_) => CollagePage(list)))),
               action('Lainnya…', CupertinoIcons.ellipsis, system),
             ],
           ]),

@@ -1,0 +1,88 @@
+import 'package:flutter/cupertino.dart';
+import 'states.dart';
+import 'store.dart';
+
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key});
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  late final AppLifecycleListener life;
+  bool? allFiles;
+
+  @override
+  void initState() {
+    super.initState();
+    life = AppLifecycleListener(onResume: check);
+    check();
+  }
+
+  @override
+  void dispose() {
+    life.dispose();
+    super.dispose();
+  }
+
+  Future<void> check() async {
+    final v = await files.invokeMethod<bool>('allowed');
+    if (mounted) setState(() => allFiles = v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cols = prefs.getInt('cols') ?? 4;
+    return CupertinoPageScaffold(
+      backgroundColor: CupertinoColors.systemGroupedBackground,
+      navigationBar: const CupertinoNavigationBar(middle: Text('Pengaturan')),
+      child: SafeArea(
+        child: ListView(children: [
+          CupertinoListSection.insetGrouped(header: const Text('Tema'), children: [
+            for (final (i, name) in ['Ikuti sistem', 'Terang', 'Gelap'].indexed)
+              CupertinoListTile(
+                title: Text(name),
+                trailing: themeMode.value == i ? const Icon(CupertinoIcons.check_mark) : null,
+                onTap: () {
+                  setState(() => themeMode.value = i);
+                  prefs.setInt('theme', i);
+                },
+              ),
+          ]),
+          CupertinoListSection.insetGrouped(
+            header: const Text('Grid'),
+            footer: const Text('Berlaku saat aplikasi dibuka lagi. Di grid tetap bisa dicubit.'),
+            children: [
+              CupertinoListTile(
+                title: Text('Kolom: $cols'),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  for (final step in [-1, 1])
+                    CupertinoButton(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      onPressed: () async {
+                        await prefs.setInt('cols', (cols + step).clamp(2, 7));
+                        if (mounted) setState(() {});
+                      },
+                      child: Icon(step < 0 ? CupertinoIcons.minus_circle : CupertinoIcons.add_circled),
+                    ),
+                ]),
+              ),
+            ],
+          ),
+          CupertinoListSection.insetGrouped(header: const Text('Izin'), children: [
+            CupertinoListTile(
+              title: const Text('Akses semua file'),
+              additionalInfo: Text(allFiles == null ? '…' : (allFiles! ? 'Aktif' : 'Belum')),
+              trailing: const CupertinoListTileChevron(),
+              onTap: () => files.invokeMethod('request'),
+            ),
+          ]),
+          CupertinoListSection.insetGrouped(children: const [
+            CupertinoListTile(title: Text('Kala ꦏꦭ'), additionalInfo: Text('Versi 0.1.0')),
+          ]),
+          const EmptyState(CupertinoIcons.lock_shield, 'Offline, tanpa akun dan iklan'),
+        ]),
+      ),
+    );
+  }
+}

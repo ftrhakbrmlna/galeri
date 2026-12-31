@@ -10,6 +10,7 @@ late SharedPreferences prefs;
 const files = MethodChannel('galeri/files');
 final favorites = ValueNotifier<Set<String>>({});
 final changed = ValueNotifier(0);
+final themeMode = ValueNotifier(0); // 0 system, 1 light, 2 dark
 final reload = ValueNotifier(0);
 final gone = <String>{};
 Set<String> hidden = {};
@@ -22,6 +23,7 @@ List<AssetEntity> library = [];
 
 Future<void> initStore() async {
   prefs = await SharedPreferences.getInstance();
+  themeMode.value = prefs.getInt('theme') ?? 0;
   favorites.value = (prefs.getStringList('fav') ?? []).toSet();
   hidden = (prefs.getStringList('hidden') ?? []).toSet();
   albums = (jsonDecode(prefs.getString('albums') ?? '{}') as Map<String, dynamic>)
