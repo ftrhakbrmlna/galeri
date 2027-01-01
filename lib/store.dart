@@ -60,7 +60,6 @@ Future<void> syncNative() async {
       'hidden': hidden.toList(),
       'notify': prefs.getBool('notify') ?? false,
       'hour': prefs.getInt('hour') ?? 8,
-      'hour': prefs.getInt('hour') ?? 8,
       'lock': prefs.getBool('applock') ?? false,
     });
   } catch (_) {
