@@ -305,6 +305,24 @@ class MainActivity : FlutterActivity() {
                         meta.release()
                     }
                 }
+                "sync" -> thread {
+                    try {
+                        Memories.prefs(this).edit()
+                            .putStringSet("hidden", call.argument<List<String>>("hidden")!!.toSet())
+                            .putBoolean("notify", call.argument<Boolean>("notify")!!)
+                            .putBoolean("lock", call.argument<Boolean>("lock")!!)
+                            .apply()
+                        Memories.schedule(this)
+                        Memories.refresh(this)
+                        runOnUiThread { result.success(null) }
+                    } catch (e: Throwable) {
+                        runOnUiThread { result.error("sync", e.message, null) }
+                    }
+                }
+                "askNotify" -> {
+                    if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 7)
+                    result.success(null)
+                }
                 "apps" -> thread {
                     val intent = sendIntent(call.argument<Boolean>("multiple")!!, call.argument<String>("mime")!!)
                     val apps = packageManager.queryIntentActivities(intent, 0)

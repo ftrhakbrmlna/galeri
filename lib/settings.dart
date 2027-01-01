@@ -3,6 +3,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'states.dart';
 import 'ui.dart';
 import 'store.dart';
+import 'v2.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -135,6 +136,34 @@ class _SettingsPageState extends State<SettingsPage> {
                 },
               ),
             ),
+          ]),
+          CupertinoListSection.insetGrouped(header: const Text('Kala 2.0'), children: [
+            CupertinoListTile(
+              title: const Text('Kunci seluruh aplikasi'),
+              trailing: CupertinoSwitch(
+                value: prefs.getBool('applock') ?? false,
+                onChanged: (v) async {
+                  if (!(await files.invokeMethod<bool>('auth') ?? false)) return;
+                  await prefs.setBool('applock', v);
+                  await syncNative();
+                  if (mounted) setState(() {});
+                },
+              ),
+            ),
+            CupertinoListTile(
+              title: const Text('Notifikasi Kenangan'),
+              subtitle: const Text('Sekitar jam 8 pagi'),
+              trailing: CupertinoSwitch(
+                value: prefs.getBool('notify') ?? false,
+                onChanged: (v) async {
+                  if (v) await files.invokeMethod('askNotify');
+                  await prefs.setBool('notify', v);
+                  await syncNative();
+                  if (mounted) setState(() {});
+                },
+              ),
+            ),
+            CupertinoListTile(title: const Text('Yang baru di 2.0'), onTap: () => whatsNew(context)),
           ]),
           CupertinoListSection.insetGrouped(header: const Text('Cadangan'), children: [
             CupertinoListTile(

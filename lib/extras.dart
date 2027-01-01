@@ -6,6 +6,7 @@ import 'batch.dart';
 import 'gif.dart';
 import 'store.dart';
 import 'ui.dart';
+import 'v2.dart';
 
 /// Favorite or hide many items at once.
 Future<void> bulk(BuildContext context, List<AssetEntity> items, bool secret) async {
@@ -15,9 +16,13 @@ Future<void> bulk(BuildContext context, List<AssetEntity> items, bool secret) as
     allFav ? 'Hapus dari Favorit' : 'Jadikan Favorit': 1,
     secret ? 'Tampilkan lagi' : 'Sembunyikan': 2,
     'Tempel warna template': 3,
+    if (items.length == 2 && items.every((a) => a.type == AssetType.image)) 'Bandingkan': 4,
   });
   if (pick == null || !context.mounted) return;
   if (pick == 3) return pasteColor(context, items);
+  if (pick == 4) {
+    return Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => ComparePage(items)));
+  }
   if (pick == 1) {
     favorites.value = allFav ? ({...favorites.value}..removeAll(ids)) : {...favorites.value, ...ids};
   } else {

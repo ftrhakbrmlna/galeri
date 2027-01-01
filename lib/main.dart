@@ -23,6 +23,7 @@ import 'timeline.dart';
 import 'extras.dart';
 import 'albums.dart';
 import 'places.dart';
+import 'v2.dart';
 import 'cleaner.dart';
 import 'collage.dart';
 import 'package:flutter/services.dart';
@@ -51,7 +52,7 @@ Future<void> main() async {
         actionTextStyle: t.copyWith(color: CupertinoColors.activeBlue, fontSize: 23),
       ),
     ),
-    builder: (_, child) => RepaintBoundary(key: screen, child: child),
+    builder: (_, child) => RepaintBoundary(key: screen, child: LockGate(child: child!)),
     home: launch != null && launch['action'] == 'view' && launch['uri'] != null
         ? External(Uri.parse(launch['uri'] as String), video: launch['type'] == 'video')
         : (picking != null ? const Home() : const Splash(Home())),

@@ -50,6 +50,20 @@ Future<void> save() async {
   await prefs.setString('captions', jsonEncode(captions));
   await prefs.setString('trash', jsonEncode(trash));
   changed.value++;
+  await syncNative();
+}
+
+/// The widget and the notification run without Flutter, so they get their own copy.
+Future<void> syncNative() async {
+  try {
+    await files.invokeMethod('sync', {
+      'hidden': hidden.toList(),
+      'notify': prefs.getBool('notify') ?? false,
+      'lock': prefs.getBool('applock') ?? false,
+    });
+  } catch (_) {
+    // No platform side, as in tests.
+  }
 }
 
 int daysLeft(Map<String, dynamic> e) =>
@@ -152,8 +166,14 @@ Future<String> backupJson() async {
     'albums': albums.map((k, v) => MapEntry(k, of(v))),
     'trash': trash,
     'captions': {for (final c in captions.entries) if (path[c.key] != null) path[c.key]!: c.value},
+    'pinned': prefs.getStringList('pinned') ?? [],
+    'covers': {
+      for (final k in albums.keys)
+        if (path[prefs.getString('cover_$k')] != null) k: path[prefs.getString('cover_$k')],
+    },
+    'template': prefs.getString('template'),
     'settings': {
-      for (final k in ['theme', 'cols', 'slide', 'mute', 'confirm'])
+      for (final k in ['theme', 'cols', 'slide', 'mute', 'confirm', 'albumSort'])
         if (prefs.get(k) != null) k: prefs.get(k),
     },
   });
@@ -182,6 +202,13 @@ Future<void> restoreBackup(String text) async {
     if (v is bool) await prefs.setBool(s.key, v);
     if (v is int) await prefs.setInt(s.key, v);
   }
+  // Older backups do not have these.
+  await prefs.setStringList('pinned',
+      {...?prefs.getStringList('pinned'), ...(data['pinned'] as List? ?? []).cast<String>()}.toList());
+  for (final c in (data['covers'] as Map<String, dynamic>? ?? {}).entries) {
+    if (id[c.value] != null) await prefs.setString('cover_${c.key}', id[c.value]!);
+  }
+  if (data['template'] is String) await prefs.setString('template', data['template'] as String);
   themeMode.value = prefs.getInt('theme') ?? 0;
   await save();
   reload.value++;
