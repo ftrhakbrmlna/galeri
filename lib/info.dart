@@ -9,7 +9,7 @@ import 'trim.dart';
 import 'ui.dart';
 
 Future<void> info(BuildContext context, AssetEntity a) =>
-    Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => InfoPage(a)));
+    Navigator.of(context).push(CupertinoPageRoute<void>(fullscreenDialog: true, builder: (_) => InfoPage(a)));
 
 const _days = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
 const _months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober',
@@ -133,7 +133,18 @@ class _InfoPageState extends State<InfoPage> {
           style: const TextStyle(color: _white, fontSize: 15),
           child: Column(children: [
             Expanded(
-              child: ListView(children: [
+              child: NotificationListener<ScrollUpdateNotification>(
+                // Pulling down past the top closes the page.
+                onNotification: (n) {
+                  if (n.depth == 0 &&
+                      n.dragDetails != null &&
+                      n.metrics.pixels < -80 &&
+                      ModalRoute.of(context)!.isCurrent) {
+                    Navigator.pop(context);
+                  }
+                  return false;
+                },
+                child: ListView(physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()), children: [
                 SizedBox(height: 220, child: thumb(a)),
                 const SizedBox(height: 14),
                 card([
@@ -185,6 +196,7 @@ class _InfoPageState extends State<InfoPage> {
                   link('Tambah Kata Kunci', addKey),
                 ]),
               ]),
+              ),
             ),
             Padding(
               padding: const EdgeInsets.all(12),

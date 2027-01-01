@@ -11,7 +11,9 @@ import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.MediaStore
 import android.util.Log
@@ -20,8 +22,12 @@ import android.widget.RemoteViews
 import java.util.Calendar
 import kotlin.concurrent.thread
 
-// "On this day": home-screen widget and a daily notification.
+// Home-screen widget ("On this day", a photo or a video) and a daily notification.
 class Memories : AppWidgetProvider() {
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        prefs(context).edit().apply { appWidgetIds.forEach { remove("widget$it") } }.apply()
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
         if (action != AppWidgetManager.ACTION_APPWIDGET_UPDATE && action != Intent.ACTION_BOOT_COMPLETED && action != DAILY) {
@@ -79,30 +85,68 @@ class Memories : AppWidgetProvider() {
 
         fun refresh(c: Context) {
             val manager = AppWidgetManager.getInstance(c)
-            val widgets = manager.getAppWidgetIds(ComponentName(c, Memories::class.java))
-            if (widgets.isEmpty()) return
-            // A locked app shows no photo on the home screen.
             val locked = prefs(c).getBoolean("lock", false)
-            val found = if (locked) null else find(c)
-            val views = RemoteViews(c.packageName, R.layout.memory_widget)
-            if (found != null) {
-                val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(c.contentResolver, found.uri)) { d, info, _ ->
-                    d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                    val k = minOf(1f, 500f / maxOf(info.size.width, info.size.height))
-                    d.setTargetSize((info.size.width * k).toInt(), (info.size.height * k).toInt())
-                }
-                views.setImageViewBitmap(R.id.memory_image, bitmap)
+            val memory by lazy { memoryViews(c, locked) }
+            for (id in manager.getAppWidgetIds(ComponentName(c, Memories::class.java))) {
+                val chosen = prefs(c).getString("widget$id", null)
+                manager.updateAppWidget(id, if (chosen == null) memory else mediaViews(c, id, Uri.parse(chosen), locked))
             }
-            views.setViewVisibility(R.id.memory_image, if (found == null) View.GONE else View.VISIBLE)
-            views.setTextViewText(
-                R.id.memory_text,
-                when {
-                    locked -> "Kala terkunci"
-                    found == null -> "Belum ada kenangan hari ini"
-                    else -> "${found.years} tahun lalu hari ini"
-                })
-            views.setOnClickPendingIntent(R.id.memory_root, open(c))
-            manager.updateAppWidget(widgets, views)
+        }
+
+        private fun memoryViews(c: Context, locked: Boolean): RemoteViews {
+            // A locked app shows no photo on the home screen.
+            val found = if (locked) null else find(c)
+            val text = when {
+                locked -> "Kala terkunci"
+                found == null -> "Belum ada kenangan hari ini"
+                else -> "${found.years} tahun lalu hari ini"
+            }
+            return views(c, found?.let { runCatching { picture(c, it.uri) }.getOrNull() }, text, false, open(c))
+        }
+
+        // The photo or video the user chose for this widget.
+        private fun mediaViews(c: Context, id: Int, uri: Uri, locked: Boolean): RemoteViews {
+            val video = "video" in uri.pathSegments
+            val hidden = uri.lastPathSegment in prefs(c).getStringSet("hidden", emptySet())!!
+            // Deleted, moved or unreadable files must not stop the other widgets from updating.
+            val bitmap = if (locked || hidden) null else
+                runCatching { if (video) frame(c, uri) else picture(c, uri) }.getOrNull()
+            if (bitmap == null) {
+                return views(c, null, if (locked) "Kala terkunci" else "File tidak tersedia", false, open(c))
+            }
+            val view = Intent(Intent.ACTION_VIEW)
+                .setPackage(c.packageName)
+                .setDataAndType(uri, if (video) "video/*" else "image/*")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            return views(c, bitmap, "", video, PendingIntent.getActivity(
+                c, 100 + id, view, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        }
+
+        private fun views(c: Context, bitmap: Bitmap?, text: String, play: Boolean, tap: PendingIntent) =
+            RemoteViews(c.packageName, R.layout.memory_widget).apply {
+                if (bitmap != null) setImageViewBitmap(R.id.memory_image, bitmap)
+                setViewVisibility(R.id.memory_image, if (bitmap == null) View.GONE else View.VISIBLE)
+                setViewVisibility(R.id.memory_play, if (play) View.VISIBLE else View.GONE)
+                setTextViewText(R.id.memory_text, text)
+                setViewVisibility(R.id.memory_text, if (text.isEmpty()) View.GONE else View.VISIBLE)
+                setOnClickPendingIntent(R.id.memory_root, tap)
+            }
+
+        private fun picture(c: Context, uri: Uri): Bitmap =
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(c.contentResolver, uri)) { d, info, _ ->
+                d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val k = minOf(1f, 500f / maxOf(info.size.width, info.size.height))
+                d.setTargetSize((info.size.width * k).toInt(), (info.size.height * k).toInt())
+            }
+
+        private fun frame(c: Context, uri: Uri): Bitmap? {
+            val reader = MediaMetadataRetriever()
+            return try {
+                reader.setDataSource(c, uri)
+                reader.getScaledFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 500, 500)
+            } finally {
+                reader.release()
+            }
         }
 
         private fun announce(c: Context) {

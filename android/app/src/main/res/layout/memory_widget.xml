@@ -2,7 +2,10 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/memory_root"
     android:layout_width="match_parent" android:layout_height="match_parent" android:background="#FF2C2C2E">
     <ImageView android:id="@+id/memory_image" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:scaleType="centerCrop" android:contentDescription="Kenangan" />
+        android:scaleType="centerCrop" android:contentDescription="Foto widget" />
+    <ImageView android:id="@+id/memory_play" android:layout_width="48dp" android:layout_height="48dp"
+        android:layout_gravity="center" android:src="@android:drawable/ic_media_play"
+        android:visibility="gone" android:contentDescription="Putar video" />
     <TextView android:id="@+id/memory_text" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_gravity="bottom" android:padding="10dp" android:textColor="#FFFFFFFF"
         android:shadowColor="#FF000000" android:shadowRadius="4" android:text="Kenangan" />

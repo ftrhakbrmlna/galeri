@@ -4,6 +4,44 @@ import 'package:photo_manager_image_provider/photo_manager_image_provider.dart';
 import 'loading.dart';
 import 'states.dart';
 
+/// The UI is drawn for a screen this wide (dp); narrower ones shrink all of it to match.
+double uiScale(Size screen) => (screen.shortestSide / 411).clamp(.75, 1.0);
+
+class FitScreen extends StatelessWidget {
+  const FitScreen({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = MediaQuery.of(context);
+    if (m.size.isEmpty) return child;
+    final k = uiScale(m.size);
+    return FittedBox(
+      fit: BoxFit.fill,
+      child: SizedBox(
+        width: m.size.width / k,
+        height: m.size.height / k,
+        child: MediaQuery(
+          data: m.copyWith(
+            size: m.size / k,
+            devicePixelRatio: m.devicePixelRatio * k,
+            padding: m.padding / k,
+            viewPadding: m.viewPadding / k,
+            viewInsets: m.viewInsets / k,
+            systemGestureInsets: m.systemGestureInsets / k,
+            // A very large system font would undo the fit.
+            textScaler: m.textScaler.clamp(maxScaleFactor: 1.2),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// The real screen size, in the same units as global pointer positions.
+Size realSize(BuildContext context) => View.of(context).physicalSize / View.of(context).devicePixelRatio;
+
 double ratio(AssetEntity a) {
   if (a.width == 0 || a.height == 0) return 1;
   return a.orientation % 180 != 0 ? a.height / a.width : a.width / a.height;
@@ -64,7 +102,7 @@ class _PressState extends State<Press> {
             : () {
                 final box = context.findRenderObject()! as RenderBox;
                 final p = box.localToGlobal(box.size.center(Offset.zero));
-                final s = MediaQuery.sizeOf(context);
+                final s = realSize(context);
                 widget.onLongPress!(Alignment(p.dx / s.width * 2 - 1, p.dy / s.height * 2 - 1));
               },
         child: AnimatedScale(

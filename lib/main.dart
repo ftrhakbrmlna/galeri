@@ -53,7 +53,7 @@ Future<void> main() async {
         actionTextStyle: t.copyWith(color: CupertinoColors.activeBlue, fontSize: 23),
       ),
     ),
-    builder: (_, child) => RepaintBoundary(key: screen, child: LockGate(child: child!)),
+    builder: (_, child) => FitScreen(child: RepaintBoundary(key: screen, child: LockGate(child: child!))),
     home: launch != null && launch['action'] == 'view' && launch['uri'] != null
         ? External(Uri.parse(launch['uri'] as String), video: launch['type'] == 'video')
         : (picking != null ? const Home() : const Splash(Home())),
@@ -453,7 +453,7 @@ class _GalleryState extends State<Gallery> {
     before = {...picked!};
     adding = !before.contains(shown[anchor!].id);
     sweep();
-    final height = MediaQuery.sizeOf(context).height;
+    final height = realSize(context).height;
     edge?.cancel();
     edge = Timer.periodic(const Duration(milliseconds: 16), (_) {
       final speed = at.dy < 130 ? -12.0 : (at.dy > height - 160 ? 12.0 : 0.0);
@@ -873,10 +873,13 @@ class _ViewerState extends State<Viewer> with SingleTickerProviderStateMixin {
     if (drag.dy > 120 || velocity > 700) {
       Navigator.pop(context);
     } else {
+      // Swiping up opens the info page.
+      final up = drag.dy < -80 || (drag.dy < 0 && velocity < -700);
       setState(() {
         dragging = false;
         drag = Offset.zero;
       });
+      if (up) info(context, items[i]);
     }
   }
 
@@ -986,11 +989,11 @@ class _ViewerState extends State<Viewer> with SingleTickerProviderStateMixin {
                 onVerticalDragStart: locked
                     ? null
                     : (d) {
-                        grab = d.globalPosition;
+                        grab = d.localPosition;
                         page.jumpToPage(i);
                         setState(() => dragging = true);
                       },
-                onVerticalDragUpdate: locked ? null : (d) => setState(() => drag = d.globalPosition - grab),
+                onVerticalDragUpdate: locked ? null : (d) => setState(() => drag = d.localPosition - grab),
                 onVerticalDragEnd: locked ? null : (d) => release(d.primaryVelocity ?? 0),
                 onVerticalDragCancel: locked ? null : () => release(0),
                 child: AnimatedContainer(

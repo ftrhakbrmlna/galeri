@@ -48,7 +48,13 @@
                 <data android:mimeType="video/*"/>
             </intent-filter>
         </activity>
-        <receiver android:name=".Memories" android:exported="false" android:label="Kenangan">
+        <activity android:name=".WidgetSetup" android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/>
+            </intent-filter>
+        </activity>
+        <receiver android:name=".Memories" android:exported="false" android:label="Kala: foto dan video">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
