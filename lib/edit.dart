@@ -6,6 +6,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'detail.dart';
 import 'color.dart';
+import 'draw.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -31,6 +32,11 @@ class _EditPageState extends State<EditPage> {
   bool saving = false;
   int? corner;
   final layers = <Sticker>[];
+  final strokes = <Stroke>[], undone = <Stroke>[];
+  int brush = 0;
+  int? finger; // pointer that is drawing
+  Color ink = const Color(0xFFFF453A);
+  double thickness = .012;
 
   // Crop ratio as (width, height) in portrait; (0, 0) is free and (-1, -1) the photo's own.
   static const ratios = {
@@ -183,9 +189,9 @@ class _EditPageState extends State<EditPage> {
   List<Offset> lasso = [];
   bool lassoOn = false;
   double baseScale = 1, baseAngle = 0;
-  bool get dirty => history.isNotEmpty || layers.isNotEmpty;
+  bool get dirty => history.isNotEmpty || layers.isNotEmpty || strokes.isNotEmpty;
   final future = <Edit>[];
-  int mode = 0, tool = 1; // mode: 0 adjust, 1 filter, 2 crop
+  int mode = 0, tool = 1; // mode: 0 adjust, 1 filter, 2 crop, 3 text, 4 colour, 5 draw
   final toolScroll = ScrollController(initialScrollOffset: 82);
 
   @override
@@ -228,11 +234,13 @@ class _EditPageState extends State<EditPage> {
   }
 
   void undo() => setState(() {
+        if (mode == 5) return undone.add(strokes.removeLast());
         aspect = 'Bebas';
         future.add(e);
         e = history.removeLast();
       });
   void redo() => setState(() {
+        if (mode == 5) return strokes.add(undone.removeLast());
         aspect = 'Bebas';
         history.add(e);
         e = future.removeLast();
@@ -274,7 +282,10 @@ class _EditPageState extends State<EditPage> {
         ..colorFilter = ColorFilter.matrix(e.matrix)
         ..filterQuality = FilterQuality.high)
       ..restore();
-    if (withLayers) paintLayers(canvas, Size(w.toDouble(), h.toDouble()), layers);
+    if (withLayers) {
+      paintStrokes(canvas, Size(w.toDouble(), h.toDouble()), strokes);
+      paintLayers(canvas, Size(w.toDouble(), h.toDouble()), layers);
+    }
     final picture = recorder.endRecording();
     final out = await picture.toImage(w, h);
     picture.dispose();
@@ -362,7 +373,7 @@ class _EditPageState extends State<EditPage> {
   Widget overlay(Size size, Widget child) {
     final active = mode == 3;
     Offset norm(Offset p) => Offset(p.dx / size.width, p.dy / size.height);
-    return GestureDetector(
+    final gestures = GestureDetector(
       onScaleStart: !active
           ? null
           : (d) {
@@ -393,8 +404,30 @@ class _EditPageState extends State<EditPage> {
       onScaleEnd: !active || !lassoOn ? null : (_) => cutLasso(),
       onTapUp: mode == 4 && pointTab ? (d) => pickColor(d.localPosition) : null,
       child: CustomPaint(
-          foregroundPainter: LayerPainter(layers, active ? selected : null, lasso),
+          foregroundPainter: LayerPainter(strokes, layers, active ? selected : null, lasso),
           child: RepaintBoundary(key: shot, child: child)),
+    );
+    // Raw pointers, so a line starts exactly where the finger lands.
+    void lift(PointerEvent d) {
+      if (d.pointer == finger) finger = null;
+    }
+
+    return Listener(
+      onPointerDown: (d) {
+        if (mode != 5 || finger != null) return;
+        finger = d.pointer;
+        setState(() {
+          undone.clear();
+          strokes.add(Stroke(brush, ink, thickness, norm(d.localPosition)));
+        });
+      },
+      onPointerMove: (d) {
+        if (d.pointer != finger || strokes.isEmpty) return;
+        setState(() => strokes.last.points.add(norm(d.localPosition)));
+      },
+      onPointerUp: lift,
+      onPointerCancel: lift,
+      child: gestures,
     );
   }
 
@@ -446,6 +479,74 @@ class _EditPageState extends State<EditPage> {
     });
   }
 
+  Widget swatches(Color current, void Function(Color) use) =>
+      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        for (final c in const [0xFFFFFFFF, 0xFF000000, 0xFFFF453A, 0xFFFFD60A, 0xFF32D74B, 0xFF0A84FF, 0xFFFF64D2])
+          GestureDetector(
+            onTap: () => setState(() => use(Color(c))),
+            child: Container(
+              width: 28,
+              height: 28,
+              margin: const EdgeInsets.symmetric(horizontal: 5),
+              decoration: BoxDecoration(
+                  color: Color(c),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: current == Color(c) ? yellow : CupertinoColors.systemGrey, width: 2)),
+            ),
+          ),
+      ]);
+
+  Widget doodle() => Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        SizedBox(
+          height: 40,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              for (final (i, name) in brushes.indexed)
+                GestureDetector(
+                  onTap: () => setState(() => brush = i),
+                  child: Container(
+                    alignment: Alignment.center,
+                    margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                        color: brush == i ? const Color(0xFF48484A) : null, borderRadius: BorderRadius.circular(20)),
+                    child: Text(name, style: TextStyle(fontSize: 15, color: brush == i ? yellow : CupertinoColors.white)),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        swatches(ink, (c) => ink = c),
+        const SizedBox(height: 6),
+        Row(children: [
+          const SizedBox(width: 16),
+          Expanded(
+            child: CupertinoSlider(
+              value: thickness,
+              min: .004,
+              max: .04,
+              activeColor: yellow,
+              onChanged: (v) => setState(() => thickness = v),
+            ),
+          ),
+          button(
+              CupertinoIcons.trash,
+              strokes.isEmpty
+                  ? null
+                  : () async {
+                      if (await choose(context, 'Hapus semua coretan?', {'Hapus': true}) != true || !mounted) return;
+                      setState(() {
+                        strokes.clear();
+                        undone.clear();
+                      });
+                    }),
+          const SizedBox(width: 8),
+        ]),
+      ]);
+
   Widget decorate() => Column(mainAxisAlignment: MainAxisAlignment.center, children: [
         Row(mainAxisAlignment: MainAxisAlignment.center, children: [
           button(CupertinoIcons.textformat, addText),
@@ -473,21 +574,7 @@ class _EditPageState extends State<EditPage> {
             },
           ),
           const SizedBox(height: 8),
-          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            for (final c in const [0xFFFFFFFF, 0xFF000000, 0xFFFF453A, 0xFFFFD60A, 0xFF32D74B, 0xFF0A84FF, 0xFFFF64D2])
-              GestureDetector(
-                onTap: () => setState(() => selected!.color = Color(c)),
-                child: Container(
-                  width: 28,
-                  height: 28,
-                  margin: const EdgeInsets.symmetric(horizontal: 5),
-                  decoration: BoxDecoration(
-                      color: Color(c),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: CupertinoColors.systemGrey, width: 2)),
-                ),
-              ),
-          ]),
+          swatches(selected!.color, (c) => selected!.color = c),
         ],
       ]);
 
@@ -788,6 +875,7 @@ class _EditPageState extends State<EditPage> {
       ('Potong', CupertinoIcons.crop_rotate),
       ('Teks', CupertinoIcons.textformat),
       ('Warna', CupertinoIcons.eyedropper_halffull),
+      ('Coret', CupertinoIcons.pencil),
     ];
     return CupertinoTheme(
       data: CupertinoTheme.of(context).copyWith(brightness: Brightness.dark),
@@ -803,14 +891,16 @@ class _EditPageState extends State<EditPage> {
                   CupertinoButton(
                       onPressed: cancel,
                       child: const Text('Batal', style: TextStyle(color: CupertinoColors.white))),
-                  button(CupertinoIcons.arrow_uturn_left, history.isEmpty ? null : undo),
-                  button(CupertinoIcons.arrow_uturn_right, future.isEmpty ? null : redo),
+                  button(CupertinoIcons.arrow_uturn_left, (mode == 5 ? strokes.isEmpty : history.isEmpty) ? null : undo),
+                  button(CupertinoIcons.arrow_uturn_right, (mode == 5 ? undone.isEmpty : future.isEmpty) ? null : redo),
                   const Spacer(),
                   if (dirty)
                     CupertinoButton(
                         padding: EdgeInsets.zero,
                         onPressed: () {
                           layers.clear();
+                          strokes.clear();
+                          undone.clear();
                           aspect = 'Bebas';
                           selected = null;
                           change(const Edit());
@@ -846,7 +936,7 @@ class _EditPageState extends State<EditPage> {
                     child: AnimatedSwitcher(
                       duration: const Duration(milliseconds: 200),
                       child: KeyedSubtree(
-                          key: ValueKey(mode), child: [adjust(), filters(img), crop(), decorate(), colors()][mode]),
+                          key: ValueKey(mode), child: [adjust(), filters(img), crop(), decorate(), colors(), doodle()][mode]),
                     ),
                   ),
                   Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
@@ -858,11 +948,11 @@ class _EditPageState extends State<EditPage> {
                           Icon(CupertinoIcons.arrowtriangle_down_fill,
                               size: 9, color: i == mode ? yellow : const Color(0x00000000)),
                           const SizedBox(height: 6),
-                          Icon(icon, size: 39, color: i == mode ? CupertinoColors.white : CupertinoColors.systemGrey),
+                          Icon(icon, size: 34, color: i == mode ? CupertinoColors.white : CupertinoColors.systemGrey),
                           const SizedBox(height: 2),
                           Text(name,
                               style: TextStyle(
-                                  fontSize: 17,
+                                  fontSize: 14,
                                   fontWeight: FontWeight.w600,
                                   color: i == mode ? CupertinoColors.white : CupertinoColors.systemGrey)),
                         ]),

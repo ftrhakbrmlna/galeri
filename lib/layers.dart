@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 import 'package:flutter/cupertino.dart';
+import 'draw.dart';
 
 /// Android families that need no bundled font files.
 const fonts = [('Modern', 'Inter'), ('Serif', 'serif'), ('Tik', 'monospace'), ('Tulis', 'cursive')];
@@ -60,12 +61,14 @@ void paintLayers(Canvas canvas, Size size, List<Sticker> layers, [Sticker? selec
 }
 
 class LayerPainter extends CustomPainter {
-  LayerPainter(this.layers, this.selected, this.lasso);
+  LayerPainter(this.strokes, this.layers, this.selected, this.lasso);
+  final List<Stroke> strokes;
   final List<Sticker> layers;
   final Sticker? selected;
   final List<Offset> lasso;
   @override
   void paint(Canvas canvas, Size size) {
+    paintStrokes(canvas, size, strokes);
     paintLayers(canvas, size, layers, selected);
     if (lasso.length > 1) {
       canvas.drawPath(
