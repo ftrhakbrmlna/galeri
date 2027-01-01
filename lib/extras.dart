@@ -21,7 +21,8 @@ Future<void> bulk(BuildContext context, List<AssetEntity> items, bool secret) as
   if (pick == null || !context.mounted) return;
   if (pick == 3) return pasteColor(context, items);
   if (pick == 4) {
-    return Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => ComparePage(items)));
+    await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => ComparePage(items)));
+    return;
   }
   if (pick == 1) {
     favorites.value = allFav ? ({...favorites.value}..removeAll(ids)) : {...favorites.value, ...ids};
