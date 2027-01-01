@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/cupertino.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:video_player/video_player.dart';
@@ -215,6 +216,15 @@ class _VideoViewState extends State<VideoView> {
                 onPressed: () => p.setPlaybackSpeed(switch (v.playbackSpeed) { 1.0 => 1.5, 1.5 => 2.0, 2.0 => 0.5, _ => 1.0 }),
                 child: Text('${v.playbackSpeed}x', style: const TextStyle(fontSize: 16, color: CupertinoColors.white)),
               ),
+              if (widget.asset != null)
+                icon(CupertinoIcons.camera, () => report(context, () async {
+                      await p.pause();
+                      final jpg = await files.invokeMethod<Uint8List>(
+                          'frame', {'id': widget.asset!.id, 'ms': v.position.inMilliseconds});
+                      await PhotoManager.editor.saveImage(jpg!, filename: 'frame_${DateTime.now().millisecondsSinceEpoch}.jpg');
+                      reload.value++;
+                      if (context.mounted) await choose(context, 'Frame disimpan sebagai foto', const <String, bool>{});
+                    })),
               icon(v.volume == 0 ? CupertinoIcons.speaker_slash_fill : CupertinoIcons.speaker_2_fill,
                   () => p.setVolume(v.volume == 0 ? 1 : 0)),
             ]);

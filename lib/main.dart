@@ -21,6 +21,8 @@ import 'sharesheet.dart';
 import 'settings.dart';
 import 'timeline.dart';
 import 'extras.dart';
+import 'albums.dart';
+import 'places.dart';
 import 'cleaner.dart';
 import 'collage.dart';
 import 'package:flutter/services.dart';
@@ -251,6 +253,9 @@ class _HomeState extends State<Home> {
               hasScrollBody: false,
               child: EmptyState(CupertinoIcons.rectangle_stack, 'Belum ada album', detail: 'Ketuk + untuk membuat album.'),
             ),
+          if (albums.length > 1)
+            SliverToBoxAdapter(
+                child: CupertinoButton(onPressed: () => sortAlbums(context), child: const Text('Urutkan album'))),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 130),
             sliver: SliverGrid.count(
@@ -258,7 +263,7 @@ class _HomeState extends State<Home> {
               mainAxisSpacing: 16,
               crossAxisSpacing: 16,
               childAspectRatio: .8,
-              children: [for (final name in albums.keys) albumCard(name)],
+              children: [for (final name in albumOrder()) albumCard(name)],
             ),
           ),
         ],
@@ -269,15 +274,7 @@ class _HomeState extends State<Home> {
     return Press(
       onTap: () => Navigator.of(context).push(FastRoute<void>(
           builder: (_) => CupertinoPageScaffold(child: Gallery(title: name, items: items, album: name)))),
-      onLongPress: (_) async {
-        final action = await choose(context, name, {'Ganti nama': 1, 'Hapus album': 2});
-        if (action == null || !mounted) return;
-        final next = action == 1 ? await askName(context) : null;
-        if (action == 1 && next == null) return;
-        final ids = albums.remove(name)!;
-        if (next != null) albums[next] = ids;
-        await save();
-      },
+      onLongPress: (_) => albumMenu(context, name, items),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(
           child: ClipRRect(
@@ -285,11 +282,11 @@ class _HomeState extends State<Home> {
             child: SizedBox.expand(
               child: items.isEmpty
                   ? const ColoredBox(color: Color(0x22808080), child: Icon(CupertinoIcons.photo_on_rectangle))
-                  : thumb(items.first),
+                  : thumb(coverOf(name, items)),
             ),
           ),
         ),
-        Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        Text(pinned().contains(name) ? '📌 $name' : name, maxLines: 1, overflow: TextOverflow.ellipsis),
         Text('${items.length}', style: const TextStyle(fontSize: 18, color: CupertinoColors.systemGrey)),
       ]),
     );
@@ -367,6 +364,13 @@ class _HomeState extends State<Home> {
                 Navigator.of(context).push(FastRoute<void>(builder: (_) => const TrashPage()));
               }
             },
+          ),
+          CupertinoListTile(
+            leading: const Icon(CupertinoIcons.map),
+            title: const Text('Peta Foto'),
+            trailing: const CupertinoListTileChevron(),
+            onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(
+                builder: (_) => PlacesPage(all.where((a) => !gone.contains(a.id) && !hidden.contains(a.id)).toList()))),
           ),
           row('Screenshot', CupertinoIcons.device_phone_portrait, () async => all
               .where((a) => '${a.relativePath} ${a.title}'.toLowerCase().contains('screenshot'))

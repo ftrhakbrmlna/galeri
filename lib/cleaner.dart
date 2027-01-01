@@ -5,6 +5,7 @@ import 'motion.dart';
 import 'states.dart';
 import 'store.dart';
 import 'ui.dart';
+import 'similar.dart';
 
 /// Biggest files first, to compress or bin them.
 class CleanerPage extends StatefulWidget {
@@ -102,7 +103,14 @@ class _CleanerPageState extends State<CleanerPage> {
   Widget build(BuildContext context) {
     final items = list;
     return CupertinoPageScaffold(
-      navigationBar: const CupertinoNavigationBar(middle: Text('Pembersih')),
+      navigationBar: CupertinoNavigationBar(
+        middle: const Text('Pembersih'),
+        trailing: CupertinoButton(
+          padding: EdgeInsets.zero,
+          onPressed: () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const SimilarPage())),
+          child: const Text('Mirip & Buram'),
+        ),
+      ),
       child: SafeArea(
         child: items == null
             ? const Center(child: CupertinoActivityIndicator())

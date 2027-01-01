@@ -3,6 +3,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'batch.dart';
+import 'gif.dart';
 import 'store.dart';
 import 'ui.dart';
 
@@ -33,6 +34,7 @@ Future<void> extras(BuildContext context, AssetEntity a) async {
     if (jpg) 'Ubah tanggal & jam': 'date',
     if (image) 'Salin teks dari foto': 'ocr',
     if (!image) 'Simpan tanpa suara': 'mute',
+    if (!image) 'Jadikan GIF (6 detik)': 'gif',
   });
   if (pick == null || !context.mounted) return;
   if (pick == 'caption') return caption(context, a.id);
@@ -46,6 +48,10 @@ Future<void> extras(BuildContext context, AssetEntity a) async {
           true) {
         await Clipboard.setData(ClipboardData(text: text));
       }
+    }
+    if (pick == 'gif') {
+      await makeGif(a.id);
+      if (context.mounted) await choose(context, 'GIF tersimpan', const <String, bool>{});
     }
     if (pick == 'mute') {
       final out = File((await files.invokeMethod<String>('mute', a.id))!);

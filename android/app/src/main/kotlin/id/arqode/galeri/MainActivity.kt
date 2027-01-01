@@ -278,6 +278,33 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { result.error("setDate", e.message, null) }
                     }
                 }
+                "frame", "gifFrames" -> thread {
+                    val meta = MediaMetadataRetriever()
+                    try {
+                        val single = call.method == "frame"
+                        val id = if (single) call.argument<String>("id")!! else call.arguments as String
+                        meta.setDataSource(this, mediaUri(id, true))
+                        fun jpeg(bitmap: Bitmap) = ByteArrayOutputStream().also {
+                            bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)
+                            bitmap.recycle()
+                        }.toByteArray()
+                        val data: Any = if (single) {
+                            jpeg(meta.getFrameAtTime(
+                                call.argument<Number>("ms")!!.toLong() * 1000, MediaMetadataRetriever.OPTION_CLOSEST)!!)
+                        } else {
+                            val length = meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+                            (0 until minOf(length, 6000L) step 125).mapNotNull { ms ->
+                                meta.getScaledFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST, 360, 360)
+                                    ?.let { jpeg(it) }
+                            }
+                        }
+                        runOnUiThread { result.success(data) }
+                    } catch (e: Throwable) {
+                        runOnUiThread { result.error("frame", e.message, null) }
+                    } finally {
+                        meta.release()
+                    }
+                }
                 "apps" -> thread {
                     val intent = sendIntent(call.argument<Boolean>("multiple")!!, call.argument<String>("mime")!!)
                     val apps = packageManager.queryIntentActivities(intent, 0)
