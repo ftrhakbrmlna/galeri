@@ -94,6 +94,44 @@ class _SettingsPageState extends State<SettingsPage> {
               },
             ),
           ]),
+          CupertinoListSection.insetGrouped(
+            header: const Text('Preferensi'),
+            footer: const Text('Tampilan awal berlaku saat aplikasi dibuka lagi.'),
+            children: [
+              CupertinoListTile(
+                title: const Text('Tampilan awal Library'),
+                additionalInfo: Text(const ['Tahun', 'Bulan', 'Semua'][prefs.getInt('period') ?? 2]),
+                onTap: () async {
+                  final v = await choose(context, 'Tampilan awal', {'Tahun': 0, 'Bulan': 1, 'Semua': 2});
+                  if (v == null) return;
+                  await prefs.setInt('period', v);
+                  if (mounted) setState(() {});
+                },
+              ),
+              for (final (key, label, initial) in [
+                ('autoplay', 'Putar video otomatis', true),
+                ('clean', 'Hapus lokasi saat share', false),
+              ])
+                CupertinoListTile(
+                  title: Text(label),
+                  trailing: CupertinoSwitch(
+                    value: prefs.getBool(key) ?? initial,
+                    onChanged: (v) async {
+                      await prefs.setBool(key, v);
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                ),
+              CupertinoListTile(
+                title: const Text('Bersihkan file sementara'),
+                onTap: () async {
+                  final freed = await files.invokeMethod<int>('clearCache') ?? 0;
+                  if (!context.mounted) return;
+                  await choose(context, '${(freed / 1048576).toStringAsFixed(1)} MB dibersihkan', const <String, bool>{});
+                },
+              ),
+            ],
+          ),
           CupertinoListSection.insetGrouped(header: const Text('Sampah'), children: [
             CupertinoListTile(
               title: const Text('Tanya sebelum menghapus'),
@@ -152,7 +190,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             CupertinoListTile(
               title: const Text('Notifikasi Kenangan'),
-              subtitle: const Text('Sekitar jam 8 pagi'),
+              subtitle: Text('Sekitar jam ${prefs.getInt('hour') ?? 8}.00'),
               trailing: CupertinoSwitch(
                 value: prefs.getBool('notify') ?? false,
                 onChanged: (v) async {
@@ -162,6 +200,17 @@ class _SettingsPageState extends State<SettingsPage> {
                   if (mounted) setState(() {});
                 },
               ),
+            ),
+            CupertinoListTile(
+              title: const Text('Jam notifikasi'),
+              additionalInfo: Text('${prefs.getInt('hour') ?? 8}.00'),
+              onTap: () async {
+                final v = await choose(context, 'Jam notifikasi', {for (final h in [6, 8, 12, 18, 20]) '$h.00': h});
+                if (v == null) return;
+                await prefs.setInt('hour', v);
+                await syncNative();
+                if (mounted) setState(() {});
+              },
             ),
             CupertinoListTile(title: const Text('Yang baru di 2.0'), onTap: () => whatsNew(context)),
           ]),

@@ -20,12 +20,12 @@ Future<T?> choose<T>(BuildContext context, String title, Map<String, T> options)
       ),
     );
 
-Future<String?> askName(BuildContext context) async {
+Future<String?> askName(BuildContext context, [String title = 'Nama album']) async {
   var text = '';
   final ok = await showCupertinoDialog<bool>(
     context: context,
     builder: (c) => CupertinoAlertDialog(
-      title: const Text('Nama album'),
+      title: Text(title),
       content: CupertinoTextField(autofocus: true, onChanged: (v) => text = v),
       actions: [
         CupertinoDialogAction(onPressed: () => Navigator.pop(c), child: const Text('Batal')),
@@ -165,7 +165,7 @@ class _VideoViewState extends State<VideoView> {
     if (!mounted) return p.dispose();
     if (prefs.getBool('mute') ?? false) await p.setVolume(0);
     setState(() => player = p);
-    await p.play();
+    if (prefs.getBool('autoplay') ?? true) await p.play();
   }
 
   @override

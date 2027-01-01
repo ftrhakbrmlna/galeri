@@ -3,9 +3,9 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'batch.dart';
-import 'gif.dart';
 import 'store.dart';
 import 'ui.dart';
+import 'tools.dart';
 import 'v2.dart';
 
 /// Favorite or hide many items at once.
@@ -37,15 +37,21 @@ Future<void> extras(BuildContext context, AssetEntity a) async {
   final jpg = RegExp(r'\.jpe?g$', caseSensitive: false).hasMatch(a.title ?? '');
   final pick = await choose(context, 'Lainnya', {
     'Keterangan': 'caption',
+    'Ganti nama file': 'rename',
+    if (image) 'Sensor foto': 'censor',
     if (jpg) 'Ubah tanggal & jam': 'date',
     if (image) 'Salin teks dari foto': 'ocr',
     if (!image) 'Simpan tanpa suara': 'mute',
-    if (!image) 'Jadikan GIF (6 detik)': 'gif',
   });
   if (pick == null || !context.mounted) return;
   if (pick == 'caption') return caption(context, a.id);
+  if (pick == 'censor') {
+    await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => CensorPage(a)));
+    return;
+  }
   await report(context, () async {
     if (pick == 'date') await changeDate(context, a);
+    if (pick == 'rename') await renameFile(context, a);
     if (pick == 'ocr') {
       final text = await files.invokeMethod<String>('ocr', a.id) ?? '';
       if (!context.mounted) return;
@@ -54,10 +60,6 @@ Future<void> extras(BuildContext context, AssetEntity a) async {
           true) {
         await Clipboard.setData(ClipboardData(text: text));
       }
-    }
-    if (pick == 'gif') {
-      await makeGif(a.id);
-      if (context.mounted) await choose(context, 'GIF tersimpan', const <String, bool>{});
     }
     if (pick == 'mute') {
       final out = File((await files.invokeMethod<String>('mute', a.id))!);

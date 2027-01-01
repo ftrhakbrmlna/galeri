@@ -12,17 +12,6 @@ import 'main.dart';
 import 'store.dart';
 import 'ui.dart';
 
-Future<void> info(BuildContext context, AssetEntity a) => report(context, () async {
-      final path = await files.invokeMethod<String>('path', a.id);
-      var size = '-';
-      try {
-        size = '${(await File(path!).length() / 1048576).toStringAsFixed(2)} MB';
-      } catch (_) {}
-      if (!context.mounted) return;
-      await choose(context, '${a.title}\n${a.createDateTime}\n${a.width} x ${a.height}, $size\n${path ?? ''}\n${captions[a.id] ?? ''}',
-          const <String, bool>{});
-    });
-
 class SearchPage extends StatefulWidget {
   const SearchPage(this.all, {super.key});
   final List<AssetEntity> all;

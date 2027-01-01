@@ -40,6 +40,7 @@ class _ShareSheetState extends State<ShareSheet> {
   final cache = <String, Future<List<Map<Object?, Object?>>?>>{};
 
   bool clean = prefs.getBool('clean') ?? false;
+  int size = prefs.getInt('shareSize') ?? 0;
 
   List<AssetEntity> get chosen => widget.items.where((a) => picked.contains(a.id)).toList();
   bool get onlyImages => chosen.every((a) => a.type == AssetType.image);
@@ -59,6 +60,7 @@ class _ShareSheetState extends State<ShareSheet> {
         'videos': [for (final a in chosen) a.type == AssetType.video],
         'mime': mime,
         'clean': clean,
+        'size': size,
         'pkg': app['pkg'],
         'name': app['name'],
       }));
@@ -71,9 +73,9 @@ class _ShareSheetState extends State<ShareSheet> {
   Future<void> system() => report(context, () async {
         final list = <XFile>[];
         for (final a in chosen) {
-          if (clean) {
+          if (clean || (size > 0 && a.type == AssetType.image)) {
             final paths = await files.invokeListMethod<String>(
-                'clean', {'ids': [a.id], 'videos': [a.type == AssetType.video]});
+                'clean', {'ids': [a.id], 'videos': [a.type == AssetType.video], 'size': size});
             list.add(XFile(paths!.first));
             continue;
           }
@@ -190,6 +192,20 @@ class _ShareSheetState extends State<ShareSheet> {
                           ),
                         ),
                     ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: CupertinoSlidingSegmentedControl<int>(
+                    groupValue: size,
+                    children: const {0: Text('Asli'), 2048: Text('Sedang'), 1080: Text('Kecil')},
+                    onValueChanged: (v) {
+                      setState(() => size = v!);
+                      prefs.setInt('shareSize', v!);
+                    },
                   ),
                 ),
               ),

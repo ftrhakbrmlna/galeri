@@ -122,12 +122,13 @@ class Memories : AppWidgetProvider() {
                     .build())
         }
 
-        // Every day around 08:00. An alarm that is already set is left alone.
-        fun schedule(c: Context) {
+        // Every day at the chosen hour. An alarm that is already set is left alone, unless the hour moved.
+        fun schedule(c: Context, moved: Boolean = false) {
             val intent = Intent(c, Memories::class.java).setAction(DAILY)
-            if (PendingIntent.getBroadcast(c, 1, intent, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE) != null) return
+            if (!moved && PendingIntent.getBroadcast(
+                    c, 1, intent, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE) != null) return
             val next = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, 8)
+                set(Calendar.HOUR_OF_DAY, prefs(c).getInt("hour", 8))
                 set(Calendar.MINUTE, 0)
                 if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_MONTH, 1)
             }

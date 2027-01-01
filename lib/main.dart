@@ -22,8 +22,9 @@ import 'settings.dart';
 import 'timeline.dart';
 import 'extras.dart';
 import 'albums.dart';
-import 'places.dart';
 import 'v2.dart';
+import 'info.dart';
+import 'tools.dart';
 import 'cleaner.dart';
 import 'collage.dart';
 import 'package:flutter/services.dart';
@@ -366,16 +367,23 @@ class _HomeState extends State<Home> {
               }
             },
           ),
-          CupertinoListTile(
-            leading: const Icon(CupertinoIcons.map),
-            title: const Text('Peta Foto'),
-            trailing: const CupertinoListTileChevron(),
-            onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(
-                builder: (_) => PlacesPage(all.where((a) => !gone.contains(a.id) && !hidden.contains(a.id)).toList()))),
-          ),
           row('Screenshot', CupertinoIcons.device_phone_portrait, () async => all
               .where((a) => '${a.relativePath} ${a.title}'.toLowerCase().contains('screenshot'))
               .toList()),
+          CupertinoListTile(
+            leading: const Icon(CupertinoIcons.sort_down),
+            title: const Text('Urutkan Semua Foto'),
+            trailing: const CupertinoListTileChevron(),
+            onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(
+                builder: (_) => SortedPage(all.where((a) => !gone.contains(a.id) && !hidden.contains(a.id)).toList()))),
+          ),
+          CupertinoListTile(
+            leading: const Icon(CupertinoIcons.trash_circle),
+            title: const Text('Screenshot Lama'),
+            trailing: const CupertinoListTileChevron(),
+            onTap: () =>
+                oldScreenshots(context, all.where((a) => !gone.contains(a.id) && !hidden.contains(a.id)).toList()),
+          ),
           const SizedBox(height: 130),
         ]),
       ],
@@ -397,7 +405,7 @@ class Gallery extends StatefulWidget {
 }
 
 class _GalleryState extends State<Gallery> {
-  int cols = prefs.getInt('cols') ?? 4, filter = 0, period = 2; // 0 years, 1 months, 2 all
+  int cols = prefs.getInt('cols') ?? 4, filter = 0, period = prefs.getInt('period') ?? 2; // 0 years, 1 months, 2 all
   final pointers = <int, Offset>{};
   double? start;
   Set<String>? picked;

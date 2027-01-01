@@ -278,41 +278,41 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { result.error("setDate", e.message, null) }
                     }
                 }
-                "frame", "gifFrames" -> thread {
+                "frame" -> thread {
                     val meta = MediaMetadataRetriever()
                     try {
-                        val single = call.method == "frame"
-                        val id = if (single) call.argument<String>("id")!! else call.arguments as String
-                        meta.setDataSource(this, mediaUri(id, true))
-                        fun jpeg(bitmap: Bitmap) = ByteArrayOutputStream().also {
-                            bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)
-                            bitmap.recycle()
-                        }.toByteArray()
-                        val data: Any = if (single) {
-                            jpeg(meta.getFrameAtTime(
-                                call.argument<Number>("ms")!!.toLong() * 1000, MediaMetadataRetriever.OPTION_CLOSEST)!!)
-                        } else {
-                            val length = meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
-                            (0 until minOf(length, 6000L) step 125).mapNotNull { ms ->
-                                meta.getScaledFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST, 360, 360)
-                                    ?.let { jpeg(it) }
-                            }
-                        }
-                        runOnUiThread { result.success(data) }
+                        meta.setDataSource(this, mediaUri(call.argument<String>("id")!!, true))
+                        val bitmap = meta.getFrameAtTime(
+                            call.argument<Number>("ms")!!.toLong() * 1000, MediaMetadataRetriever.OPTION_CLOSEST)!!
+                        val out = ByteArrayOutputStream()
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                        bitmap.recycle()
+                        runOnUiThread { result.success(out.toByteArray()) }
                     } catch (e: Throwable) {
                         runOnUiThread { result.error("frame", e.message, null) }
                     } finally {
                         meta.release()
                     }
                 }
+                "clearCache" -> thread {
+                    var freed = 0L
+                    cacheDir.listFiles()?.forEach { entry ->
+                        freed += entry.walk().filter { it.isFile }.sumOf { it.length() }
+                        entry.deleteRecursively()
+                    }
+                    runOnUiThread { result.success(freed) }
+                }
                 "sync" -> thread {
                     try {
+                        val hour = call.argument<Int>("hour")!!
+                        val moved = hour != Memories.prefs(this).getInt("hour", 8)
                         Memories.prefs(this).edit()
+                            .putInt("hour", hour)
                             .putStringSet("hidden", call.argument<List<String>>("hidden")!!.toSet())
                             .putBoolean("notify", call.argument<Boolean>("notify")!!)
                             .putBoolean("lock", call.argument<Boolean>("lock")!!)
                             .apply()
-                        Memories.schedule(this)
+                        Memories.schedule(this, moved)
                         Memories.refresh(this)
                         runOnUiThread { result.success(null) }
                     } catch (e: Throwable) {
@@ -322,6 +322,57 @@ class MainActivity : FlutterActivity() {
                 "askNotify" -> {
                     if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 7)
                     result.success(null)
+                }
+                "exif" -> thread {
+                    try {
+                        val video = call.argument<Boolean>("video") == true
+                        var path = ""
+                        var bytes = 0L
+                        contentResolver.query(
+                            mediaUri(call.argument<String>("id")!!, video),
+                            arrayOf(MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.SIZE), null, null, null
+                        )?.use {
+                            if (it.moveToFirst()) {
+                                path = it.getString(0) ?: ""
+                                bytes = it.getLong(1)
+                            }
+                        }
+                        val map = mutableMapOf<String, Any?>("path" to path, "size" to bytes)
+                        if (!video) try {
+                            val exif = android.media.ExifInterface(path)
+                            listOf("Make", "Model", "FNumber", "FocalLengthIn35mmFilm", "ISOSpeedRatings",
+                                "ExposureBiasValue", "ExposureTime").forEach { map[it] = exif.getAttribute(it) }
+                            val point = FloatArray(2)
+                            if (exif.getLatLong(point)) {
+                                map["lat"] = point[0].toDouble()
+                                map["lng"] = point[1].toDouble()
+                            }
+                        } catch (e: Exception) {
+                            // No readable EXIF.
+                        }
+                        runOnUiThread { result.success(map) }
+                    } catch (e: Throwable) {
+                        runOnUiThread { result.error("exif", e.message, null) }
+                    }
+                }
+                "maps" -> try {
+                    val at = "${call.argument<Double>("lat")},${call.argument<Double>("lng")}"
+                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:$at?q=$at")))
+                    result.success(null)
+                } catch (e: Exception) {
+                    result.error("maps", "Tidak ada aplikasi peta", null)
+                }
+                "rename" -> thread {
+                    try {
+                        check(Build.VERSION.SDK_INT >= 29) { "Ganti nama butuh Android 10 ke atas" }
+                        val values = android.content.ContentValues()
+                        values.put(MediaStore.MediaColumns.DISPLAY_NAME, call.argument<String>("name")!!)
+                        val uri = mediaUri(call.argument<String>("id")!!, call.argument<Boolean>("video") == true)
+                        check(contentResolver.update(uri, values, null, null) == 1) { "Nama tidak bisa diubah" }
+                        runOnUiThread { result.success(null) }
+                    } catch (e: Throwable) {
+                        runOnUiThread { result.error("rename", e.message, null) }
+                    }
                 }
                 "apps" -> thread {
                     val intent = sendIntent(call.argument<Boolean>("multiple")!!, call.argument<String>("mime")!!)
@@ -347,7 +398,7 @@ class MainActivity : FlutterActivity() {
                     try {
                         val videos = call.argument<List<Boolean>>("videos")!!
                         val paths = call.argument<List<String>>("ids")!!.mapIndexed { i, id ->
-                            (if (videos[i]) cleanedVideo(id) else cleaned(id)).path
+                            outgoing(id, videos[i], call.argument<Int>("size") ?: 0).path
                         }
                         runOnUiThread { result.success(paths) }
                     } catch (e: Throwable) {
@@ -359,10 +410,11 @@ class MainActivity : FlutterActivity() {
                         val ids = call.argument<List<String>>("ids")!!
                         val videos = call.argument<List<Boolean>>("videos")!!
                         val strip = call.argument<Boolean>("clean") == true
+                        val size = call.argument<Int>("size") ?: 0
                         // Never fall back to the original: that would leak the location silently.
                         val uris = ArrayList(ids.indices.map {
-                            if (strip) FileProvider.getUriForFile(
-                                this, "$packageName.clean", if (videos[it]) cleanedVideo(ids[it]) else cleaned(ids[it]))
+                            if (strip || (size > 0 && !videos[it])) FileProvider.getUriForFile(
+                                this, "$packageName.clean", outgoing(ids[it], videos[it], size))
                             else mediaUri(ids[it], videos[it])
                         })
                         val intent = sendIntent(uris.size > 1, call.argument<String>("mime")!!)
@@ -506,6 +558,12 @@ class MainActivity : FlutterActivity() {
         out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }
         bitmap.recycle()
         return out
+    }
+
+    private fun outgoing(id: String, video: Boolean, size: Int): File = when {
+        video -> cleanedVideo(id)
+        size > 0 -> jpegCopy(id, size, 90, File(cacheDir, "clean/kecil_${size}_$id.jpg"))
+        else -> cleaned(id)
     }
 
     private fun cleaned(id: String): File = jpegCopy(id, 8192, 95, File(cacheDir, "clean/foto_$id.jpg"))

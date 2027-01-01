@@ -59,6 +59,8 @@ Future<void> syncNative() async {
     await files.invokeMethod('sync', {
       'hidden': hidden.toList(),
       'notify': prefs.getBool('notify') ?? false,
+      'hour': prefs.getInt('hour') ?? 8,
+      'hour': prefs.getInt('hour') ?? 8,
       'lock': prefs.getBool('applock') ?? false,
     });
   } catch (_) {
@@ -173,7 +175,7 @@ Future<String> backupJson() async {
     },
     'template': prefs.getString('template'),
     'settings': {
-      for (final k in ['theme', 'cols', 'slide', 'mute', 'confirm', 'albumSort'])
+      for (final k in ['theme', 'cols', 'slide', 'mute', 'confirm', 'albumSort', 'period', 'autoplay', 'hour', 'shareSize'])
         if (prefs.get(k) != null) k: prefs.get(k),
     },
   });
