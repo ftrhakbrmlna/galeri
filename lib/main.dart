@@ -31,12 +31,49 @@ import 'package:flutter/services.dart';
 
 final screen = GlobalKey();
 
+bool pickMany = false;
+
+/// Opened from another app's "Edit with": edit one photo, then go back.
+class EditLaunch extends StatefulWidget {
+  const EditLaunch(this.id, {super.key});
+  final String? id;
+  @override
+  State<EditLaunch> createState() => _EditLaunchState();
+}
+
+class _EditLaunchState extends State<EditLaunch> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => open());
+  }
+
+  Future<void> open() async {
+    await PhotoManager.requestPermissionExtend();
+    final id = widget.id;
+    final a = id == null ? null : await AssetEntity.fromId(id);
+    if (!mounted) return;
+    if (a != null) {
+      await Navigator.push(context, CupertinoPageRoute<void>(builder: (_) => EditPage(a)));
+    } else {
+      await choose(context, 'Foto ini tidak bisa diedit dari sini', const <String, bool>{});
+    }
+    await SystemNavigator.pop();
+  }
+
+  @override
+  Widget build(BuildContext context) => const ColoredBox(color: CupertinoColors.black);
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initStore();
   PaintingBinding.instance.imageCache.maximumSizeBytes = 160 << 20;
   final launch = await files.invokeMapMethod<String, dynamic>('launch');
-  if (launch != null && launch['action'] == 'pick') picking = launch['type'] as String;
+  if (launch != null && launch['action'] == 'pick') {
+    picking = launch['type'] as String;
+    pickMany = launch['multi'] == true;
+  }
   const t = TextStyle(fontFamily: 'Inter', color: CupertinoColors.label, fontSize: 17);
   runApp(ValueListenableBuilder(
     valueListenable: themeMode,
@@ -54,7 +91,9 @@ Future<void> main() async {
       ),
     ),
     builder: (_, child) => FitScreen(child: RepaintBoundary(key: screen, child: LockGate(child: child!))),
-    home: launch != null && launch['action'] == 'view' && launch['uri'] != null
+    home: launch != null && launch['action'] == 'edit'
+        ? EditLaunch(launch['id'] as String?)
+        : launch != null && launch['action'] == 'view' && launch['uri'] != null
         ? External(Uri.parse(launch['uri'] as String), video: launch['type'] == 'video')
         : (picking != null ? const Home() : const Splash(Home())),
   )));
@@ -408,7 +447,7 @@ class _GalleryState extends State<Gallery> {
   int cols = prefs.getInt('cols') ?? 4, filter = 0, period = prefs.getInt('period') ?? 2; // 0 years, 1 months, 2 all
   final pointers = <int, Offset>{};
   double? start;
-  Set<String>? picked;
+  Set<String>? picked = pickMany ? {} : null;
 
   // Swipe selection: sideways starts it, then the finger can go anywhere.
   final scroll = ScrollController();
@@ -533,7 +572,29 @@ class _GalleryState extends State<Gallery> {
               slivers: [
                 CupertinoSliverNavigationBar(
                   largeTitle: Text(widget.title),
-                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  trailing: pickMany
+                      ? CupertinoButton(
+                          padding: EdgeInsets.zero,
+                          onPressed: picked!.isEmpty
+                              ? null
+                              : () {
+                                  final chosen = items.where((a) => picked!.contains(a.id)).toList();
+                                  if (chosen.isEmpty) return;
+                                  files.invokeMethod('pickMany', {
+                                    'ids': [for (final a in chosen) a.id],
+                                    'videos': [for (final a in chosen) a.type == AssetType.video],
+                                  });
+                                },
+                          child: Text('Kirim (${picked!.length})'),
+                        )
+                      : Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (picked != null)
+                      CupertinoButton(
+                        padding: const EdgeInsets.only(right: 12),
+                        onPressed: () => setState(() => picked =
+                            items.every((a) => picked!.contains(a.id)) ? {} : {for (final a in items) a.id}),
+                        child: const Icon(CupertinoIcons.checkmark_alt_circle, semanticLabel: 'Pilih semua'),
+                      ),
                     if (picked == null && items.any((a) => a.type == AssetType.image))
                       CupertinoButton(
                         padding: EdgeInsets.zero,
@@ -643,7 +704,7 @@ class _GalleryState extends State<Gallery> {
         behavior: HitTestBehavior.opaque,
         child: Press(
         onTap: () {
-          if (picking != null) {
+          if (picking != null && !pickMany) {
             files.invokeMethod('pick', {'id': a.id, 'video': a.type == AssetType.video});
           } else if (picked != null) {
             setState(() => picked!.remove(a.id) || picked!.add(a.id));

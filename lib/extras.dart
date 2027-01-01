@@ -16,10 +16,13 @@ Future<void> bulk(BuildContext context, List<AssetEntity> items, bool secret) as
     allFav ? 'Hapus dari Favorit' : 'Jadikan Favorit': 1,
     secret ? 'Tampilkan lagi' : 'Sembunyikan': 2,
     'Tempel warna template': 3,
+    if (!secret) 'Salin ke folder': 5,
+    if (!secret) 'Pindahkan ke folder': 6,
     if (items.length == 2 && items.every((a) => a.type == AssetType.image)) 'Bandingkan': 4,
   });
   if (pick == null || !context.mounted) return;
   if (pick == 3) return pasteColor(context, items);
+  if (pick == 5 || pick == 6) return report(context, () => toFolder(context, items, keep: pick == 5));
   if (pick == 4) {
     await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => ComparePage(items)));
     return;
@@ -38,6 +41,7 @@ Future<void> extras(BuildContext context, AssetEntity a) async {
   final pick = await choose(context, 'Lainnya', {
     'Keterangan': 'caption',
     'Ganti nama file': 'rename',
+    if (image) 'Baca QR': 'qr',
     if (image) 'Sensor foto': 'censor',
     if (jpg) 'Ubah tanggal & jam': 'date',
     if (image) 'Salin teks dari foto': 'ocr',
@@ -60,6 +64,15 @@ Future<void> extras(BuildContext context, AssetEntity a) async {
           true) {
         await Clipboard.setData(ClipboardData(text: text));
       }
+    }
+    if (pick == 'qr') {
+      final text = await files.invokeMethod<String>('qr', a.id) ?? '';
+      if (!context.mounted) return;
+      final link = text.startsWith('http://') || text.startsWith('https://');
+      final next = await choose(context, text.isEmpty ? 'QR tidak ditemukan' : text,
+          <String, String>{if (link) 'Buka link': 'open', if (text.isNotEmpty) 'Salin': 'copy'});
+      if (next == 'open') await files.invokeMethod('open', text.split('\n').first);
+      if (next == 'copy') await Clipboard.setData(ClipboardData(text: text));
     }
     if (pick == 'mute') {
       final out = File((await files.invokeMethod<String>('mute', a.id))!);
@@ -130,4 +143,68 @@ Future<void> changeDate(BuildContext context, AssetEntity a) async {
   await files.invokeMethod('setDate', {'id': a.id, 'time': next.millisecondsSinceEpoch});
   reload.value++;
   if (context.mounted) await choose(context, 'Tanggal diubah', const <String, bool>{});
+}
+
+/// Copies or moves items into a real folder on the phone.
+Future<void> toFolder(BuildContext context, List<AssetEntity> items, {required bool keep}) async {
+  if (!(await files.invokeMethod<bool>('allowed') ?? false)) {
+    await files.invokeMethod('request');
+    return;
+  }
+  final paths = await PhotoManager.getAssetPathList(type: RequestType.common, hasAll: false);
+  final dirs = <String, String>{};
+  for (final album in paths) {
+    final first = await album.getAssetListRange(start: 0, end: 1);
+    if (first.isEmpty) continue;
+    final path = await files.invokeMethod<String>('path', first.first.id);
+    if (path != null) dirs[album.name] = path.substring(0, path.lastIndexOf('/'));
+  }
+  if (!context.mounted) return;
+  var dir = await choose(context, 'Pilih folder', <String, String>{'+ Folder baru': '', ...dirs});
+  if (dir == null || !context.mounted) return;
+  if (dir.isEmpty) {
+    var name = '';
+    final ok = await showCupertinoDialog<bool>(
+      context: context,
+      builder: (c) => CupertinoAlertDialog(
+        title: const Text('Folder baru'),
+        content: CupertinoTextField(autofocus: true, onChanged: (v) => name = v),
+        actions: [
+          CupertinoDialogAction(onPressed: () => Navigator.pop(c), child: const Text('Batal')),
+          CupertinoDialogAction(onPressed: () => Navigator.pop(c, true), child: const Text('Buat')),
+        ],
+      ),
+    );
+    name = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '').replaceAll(RegExp(r'^[. ]+|[. ]+$'), '');
+    if (ok != true || name.isEmpty) return;
+    dir = '${await files.invokeMethod<String>('root')}/Pictures/$name';
+  }
+  var done = 0;
+  try {
+    for (final a in items) {
+      final from = await files.invokeMethod<String>('path', a.id);
+      if (from == null || from.substring(0, from.lastIndexOf('/')) == dir) continue;
+      await needSdAccess(from);
+      await needSdAccess('$dir/x');
+      final file = from.substring(from.lastIndexOf('/') + 1);
+      var to = '$dir/$file';
+      if (await File(to).exists()) to = '$dir/${DateTime.now().microsecondsSinceEpoch}_$file';
+      final id = await files.invokeMethod<String>('move', {'from': from, 'to': to, 'keep': keep});
+      done++;
+      // A moved file gets a new id, so its marks have to follow it.
+      if (keep || id == null || id == a.id) continue;
+      if (favorites.value.contains(a.id)) favorites.value = {...favorites.value, id}..remove(a.id);
+      if (captions[a.id] != null) captions[id] = captions.remove(a.id)!;
+      for (final s in albums.values) {
+        if (s.remove(a.id)) s.add(id);
+      }
+      gone.add(a.id);
+    }
+  } finally {
+    await save();
+    reload.value++;
+  }
+  if (context.mounted) {
+    await choose(context, '$done item ${keep ? 'disalin' : 'dipindahkan'}', const <String, bool>{});
+  }
 }

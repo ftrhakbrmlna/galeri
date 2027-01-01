@@ -143,6 +143,7 @@ class _VideoViewState extends State<VideoView> {
   }
 
   bool failed = false;
+  double tapX = 0, speed = 1;
 
   @override
   void initState() {
@@ -187,6 +188,14 @@ class _VideoViewState extends State<VideoView> {
     return Stack(alignment: Alignment.bottomCenter, children: [
       GestureDetector(
         onTap: toggle,
+        behavior: HitTestBehavior.opaque,
+        onDoubleTapDown: (d) => tapX = d.localPosition.dx,
+        onDoubleTap: () => p.seekTo(p.value.position + Duration(seconds: tapX < context.size!.width / 2 ? -10 : 10)),
+        onLongPressStart: (_) {
+          speed = p.value.playbackSpeed;
+          p.setPlaybackSpeed(2);
+        },
+        onLongPressEnd: (_) => p.setPlaybackSpeed(speed),
         child: Center(child: AspectRatio(aspectRatio: p.value.aspectRatio, child: VideoPlayer(p))),
       ),
       Container(

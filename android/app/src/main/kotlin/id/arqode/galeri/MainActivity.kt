@@ -103,7 +103,11 @@ class MainActivity : FlutterActivity() {
                     try {
                         val from = File(call.argument<String>("from")!!)
                         val to = File(call.argument<String>("to")!!)
-                        move(from, to)
+                        if (call.argument<Boolean>("keep") == true) {
+                            check(!to.exists()) { "tujuan sudah ada" }
+                            create(to).use { out -> from.inputStream().use { it.copyTo(out) } }
+                            to.setLastModified(from.lastModified())
+                        } else move(from, to)
                         MediaScannerConnection.scanFile(this, arrayOf(from.path, to.path), null) { path, uri ->
                             if (path == to.path) runOnUiThread { result.success(uri?.lastPathSegment) }
                         }
@@ -120,7 +124,9 @@ class MainActivity : FlutterActivity() {
                             else -> "main"
                         },
                         "type" to if ("video" in type) "video" else if ("image" in type) "image" else "*",
-                        "uri" to intent.dataString
+                        "uri" to intent.dataString,
+                        "multi" to intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false),
+                        "id" to if (intent.action == Intent.ACTION_EDIT) editId(intent.data) else null
                     ))
                 }
                 "read" -> thread {
@@ -129,6 +135,30 @@ class MainActivity : FlutterActivity() {
                     }.getOrNull()
                     runOnUiThread { result.success(bytes) }
                 }
+                "pickMany" -> {
+                    val uris = call.argument<List<String>>("ids")!!.zip(call.argument<List<Boolean>>("videos")!!)
+                        .map { mediaUri(it.first, it.second) }
+                    val clip = ClipData.newUri(contentResolver, "Kala", uris[0])
+                    uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+                    val out = Intent().addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    out.clipData = clip
+                    if (uris.size == 1) out.data = uris[0]
+                    setResult(RESULT_OK, out)
+                    result.success(null)
+                    finish()
+                }
+                "qr" -> try {
+                    val scanner = com.google.mlkit.vision.barcode.BarcodeScanning.getClient()
+                    scanner.process(InputImage.fromFilePath(this, mediaUri(call.arguments as String, false)))
+                        .addOnSuccessListener { list -> result.success(list.mapNotNull { it.rawValue }.joinToString("\n")) }
+                        .addOnFailureListener { result.error("qr", it.message, null) }
+                        .addOnCompleteListener { scanner.close() }
+                } catch (e: Throwable) {
+                    result.error("qr", e.message, null)
+                }
+                "open" -> result.success(runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(call.arguments as String)))
+                }.isSuccess)
                 "pick" -> {
                     val uri = mediaUri(call.argument<String>("id")!!, call.argument<Boolean>("video")!!)
                     setResult(RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
@@ -698,6 +728,12 @@ class MainActivity : FlutterActivity() {
         DocumentsContract.createDocument(
             contentResolver, document(d.parentFile!!), DocumentsContract.Document.MIME_TYPE_DIR, d.name)
     }
+
+    private fun editId(uri: Uri?): String? = runCatching {
+        val media = if (uri!!.authority == "media") uri
+        else if (Build.VERSION.SDK_INT >= 29) MediaStore.getMediaUri(this, uri) else null
+        media?.lastPathSegment?.toLongOrNull()?.toString()
+    }.getOrNull()
 
     private fun create(f: File): OutputStream {
         val parent = f.parentFile!!
