@@ -2,6 +2,11 @@ package id.arqode.galeri
 
 import android.Manifest
 import android.app.WallpaperManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.pm.PackageInstaller
+import android.widget.Toast
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentUris
@@ -58,6 +63,20 @@ import kotlin.concurrent.thread
 
 class CleanProvider : FileProvider()
 
+class InstallReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            @Suppress("DEPRECATION")
+            val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
+            context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } else if (status != PackageInstaller.STATUS_SUCCESS) {
+            val reason = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+            Toast.makeText(context, "Update gagal: $reason", Toast.LENGTH_LONG).show()
+        }
+    }
+}
+
 @UnstableApi
 class MainActivity : FlutterActivity() {
     private var pending: MethodChannel.Result? = null
@@ -103,11 +122,7 @@ class MainActivity : FlutterActivity() {
                     try {
                         val from = File(call.argument<String>("from")!!)
                         val to = File(call.argument<String>("to")!!)
-                        if (call.argument<Boolean>("keep") == true) {
-                            check(!to.exists()) { "tujuan sudah ada" }
-                            create(to).use { out -> from.inputStream().use { it.copyTo(out) } }
-                            to.setLastModified(from.lastModified())
-                        } else move(from, to)
+                        move(from, to)
                         MediaScannerConnection.scanFile(this, arrayOf(from.path, to.path), null) { path, uri ->
                             if (path == to.path) runOnUiThread { result.success(uri?.lastPathSegment) }
                         }
@@ -124,9 +139,7 @@ class MainActivity : FlutterActivity() {
                             else -> "main"
                         },
                         "type" to if ("video" in type) "video" else if ("image" in type) "image" else "*",
-                        "uri" to intent.dataString,
-                        "multi" to intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false),
-                        "id" to if (intent.action == Intent.ACTION_EDIT) editId(intent.data) else null
+                        "uri" to intent.dataString
                     ))
                 }
                 "read" -> thread {
@@ -135,30 +148,6 @@ class MainActivity : FlutterActivity() {
                     }.getOrNull()
                     runOnUiThread { result.success(bytes) }
                 }
-                "pickMany" -> {
-                    val uris = call.argument<List<String>>("ids")!!.zip(call.argument<List<Boolean>>("videos")!!)
-                        .map { mediaUri(it.first, it.second) }
-                    val clip = ClipData.newUri(contentResolver, "Kala", uris[0])
-                    uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
-                    val out = Intent().addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    out.clipData = clip
-                    if (uris.size == 1) out.data = uris[0]
-                    setResult(RESULT_OK, out)
-                    result.success(null)
-                    finish()
-                }
-                "qr" -> try {
-                    val scanner = com.google.mlkit.vision.barcode.BarcodeScanning.getClient()
-                    scanner.process(InputImage.fromFilePath(this, mediaUri(call.arguments as String, false)))
-                        .addOnSuccessListener { list -> result.success(list.mapNotNull { it.rawValue }.joinToString("\n")) }
-                        .addOnFailureListener { result.error("qr", it.message, null) }
-                        .addOnCompleteListener { scanner.close() }
-                } catch (e: Throwable) {
-                    result.error("qr", e.message, null)
-                }
-                "open" -> result.success(runCatching {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(call.arguments as String)))
-                }.isSuccess)
                 "pick" -> {
                     val uri = mediaUri(call.argument<String>("id")!!, call.argument<Boolean>("video")!!)
                     setResult(RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
@@ -206,6 +195,18 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { result.success(null) }
                     } catch (e: Exception) {
                         runOnUiThread { result.error("delete", e.message, null) }
+                    }
+                }
+                "app" -> result.success(mapOf(
+                    "version" to packageManager.getPackageInfo(packageName, 0).versionName,
+                    "abi" to Build.SUPPORTED_ABIS[0]
+                ))
+                "install" -> thread {
+                    try {
+                        install(File(call.arguments as String))
+                        runOnUiThread { result.success(null) }
+                    } catch (e: Throwable) {
+                        runOnUiThread { result.error("install", e.message, null) }
                     }
                 }
                 "awake" -> {
@@ -551,6 +552,29 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // Self-update. Android 12+ can skip the confirmation once "install unknown apps" is allowed.
+    // Android itself rejects an APK signed with a different key.
+    private fun install(apk: File) {
+        val installer = packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        params.setAppPackageName(packageName)
+        if (Build.VERSION.SDK_INT >= 31) {
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+        val id = installer.createSession(params)
+        installer.openSession(id).use { session ->
+            session.openWrite("apk", 0, apk.length()).use { out ->
+                apk.inputStream().use { it.copyTo(out) }
+                session.fsync(out)
+            }
+            // The system adds the status extras, so the PendingIntent must be mutable.
+            val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+            val status = PendingIntent.getBroadcast(
+                this, id, Intent(this, InstallReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or mutable)
+            session.commit(status.intentSender)
+        }
+    }
+
     // Fingerprint, face or the screen lock, using the system prompt.
     private fun authenticate(result: MethodChannel.Result) {
         if (!(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isDeviceSecure) return result.success(true)
@@ -728,12 +752,6 @@ class MainActivity : FlutterActivity() {
         DocumentsContract.createDocument(
             contentResolver, document(d.parentFile!!), DocumentsContract.Document.MIME_TYPE_DIR, d.name)
     }
-
-    private fun editId(uri: Uri?): String? = runCatching {
-        val media = if (uri!!.authority == "media") uri
-        else if (Build.VERSION.SDK_INT >= 29) MediaStore.getMediaUri(this, uri) else null
-        media?.lastPathSegment?.toLongOrNull()?.toString()
-    }.getOrNull()
 
     private fun create(f: File): OutputStream {
         val parent = f.parentFile!!

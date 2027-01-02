@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:video_player/video_player.dart';
 import 'store.dart';
@@ -135,15 +136,43 @@ class VideoView extends StatefulWidget {
 
 class _VideoViewState extends State<VideoView> {
   VideoPlayerController? player;
+  // The fullscreen route covers this one; that must not pause the video.
+  bool full = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (ModalRoute.of(context)?.isCurrent == false) player?.pause();
+    if (ModalRoute.of(context)?.isCurrent == false && !full) player?.pause();
+  }
+
+  Future<void> fullscreen() async {
+    if (full) return;
+    final p = player!;
+    var bar = true;
+    full = true;
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    await SystemChrome.setPreferredOrientations(p.value.aspectRatio > 1
+        ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+        : [DeviceOrientation.portraitUp]);
+    if (mounted) {
+      await Navigator.of(context).push(PageRouteBuilder<void>(
+        pageBuilder: (_, __, ___) => StatefulBuilder(
+          builder: (c, set) => CupertinoPageScaffold(
+            backgroundColor: CupertinoColors.black,
+            child: screen(c, p, bar: bar, onTap: () => set(() => bar = !bar)),
+          ),
+        ),
+        transitionsBuilder: (_, anim, __, child) => FadeTransition(opacity: anim, child: child),
+      ));
+    }
+    await SystemChrome.setPreferredOrientations([]);
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    full = false;
+    // Left the video page while fullscreen was open.
+    if (mounted && ModalRoute.of(context)?.isCurrent == false) await p.pause();
   }
 
   bool failed = false;
-  double tapX = 0, speed = 1;
 
   @override
   void initState() {
@@ -184,21 +213,19 @@ class _VideoViewState extends State<VideoView> {
           ? Stack(fit: StackFit.expand, children: [thumb(widget.asset!), const Shimmer()])
           : const Shimmer();
     }
+    return screen(context, p);
+  }
+
+  /// Video plus controls. `bar` is set only in fullscreen, where a tap hides the controls.
+  Widget screen(BuildContext context, VideoPlayerController p, {bool? bar, VoidCallback? onTap}) {
     void toggle() => p.value.isPlaying ? p.pause() : p.play();
     return Stack(alignment: Alignment.bottomCenter, children: [
       GestureDetector(
-        onTap: toggle,
         behavior: HitTestBehavior.opaque,
-        onDoubleTapDown: (d) => tapX = d.localPosition.dx,
-        onDoubleTap: () => p.seekTo(p.value.position + Duration(seconds: tapX < context.size!.width / 2 ? -10 : 10)),
-        onLongPressStart: (_) {
-          speed = p.value.playbackSpeed;
-          p.setPlaybackSpeed(2);
-        },
-        onLongPressEnd: (_) => p.setPlaybackSpeed(speed),
+        onTap: onTap ?? toggle,
         child: Center(child: AspectRatio(aspectRatio: p.value.aspectRatio, child: VideoPlayer(p))),
       ),
-      Container(
+      if (bar ?? true) SafeArea(child: Container(
         margin: const EdgeInsets.all(8),
         padding: const EdgeInsets.symmetric(horizontal: 4),
         decoration: BoxDecoration(color: const Color(0xAA1C1C1E), borderRadius: BorderRadius.circular(24)),
@@ -206,7 +233,8 @@ class _VideoViewState extends State<VideoView> {
           valueListenable: p,
           builder: (_, v, __) {
             Widget icon(IconData data, VoidCallback onTap) => CupertinoButton(
-                padding: const EdgeInsets.all(10),
+                // Tight enough for the extra fullscreen button on a narrow portrait video.
+                padding: const EdgeInsets.all(8),
                 onPressed: onTap,
                 child: Icon(data, size: 28, color: CupertinoColors.white));
             return Row(children: [
@@ -236,10 +264,13 @@ class _VideoViewState extends State<VideoView> {
                     })),
               icon(v.volume == 0 ? CupertinoIcons.speaker_slash_fill : CupertinoIcons.speaker_2_fill,
                   () => p.setVolume(v.volume == 0 ? 1 : 0)),
+              bar == null
+                  ? icon(CupertinoIcons.fullscreen, fullscreen)
+                  : icon(CupertinoIcons.fullscreen_exit, () => Navigator.pop(context)),
             ]);
           },
         ),
-      ),
+      )),
     ]);
   }
 }

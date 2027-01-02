@@ -1,5 +1,7 @@
 name: Build APK
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -22,7 +24,6 @@ jobs:
               implementation("androidx.media3:media3-effect:1.9.2")
               implementation("androidx.core:core:1.13.1")
               implementation("com.google.mlkit:text-recognition:16.0.1")
-              implementation("com.google.mlkit:barcode-scanning:17.3.0")
           }
           GRADLE
       - run: flutter pub get
@@ -36,11 +37,23 @@ jobs:
           mkdir -p ~/.android
           echo "$KEY" | base64 -d > ~/.android/debug.keystore
           keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
-      - run: flutter build apk --release --split-per-abi
+      # The build number must always rise, or Android refuses to install the update.
+      - run: flutter build apk --release --split-per-abi --build-number=$((GITHUB_RUN_NUMBER + 100)) --dart-define=REPO=$GITHUB_REPOSITORY
       - name: Cek tanda tangan APK
         run: |
           want=$(keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -oE '([0-9A-F]{2}:){31}[0-9A-F]{2}' | tr -d ':' | tr 'A-F' 'a-f')
           signer=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/apksigner
           $signer verify --print-certs build/app/outputs/flutter-apk/app-arm64-v8a-release.apk | grep -i "SHA-256 digest: $want"
+      - name: Rilis untuk pop-up update
+        if: github.ref_name == github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="v$(sed -n 's/^version: *\([0-9.]*\).*/\1/p' pubspec.yaml)"
+          if gh release view "$v" >/dev/null 2>&1; then
+            echo "::notice::Rilis $v sudah ada. Naikkan version di pubspec.yaml untuk mengirim update."
+            exit 0
+          fi
+          gh release create "$v" build/app/outputs/flutter-apk/*.apk --title "Kala $v" --notes-file UPDATE.md --target "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with: {name: apk, path: build/app/outputs/flutter-apk/*.apk}

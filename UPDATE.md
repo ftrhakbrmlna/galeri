@@ -1,0 +1,2 @@
+- Video bisa layar penuh
+- Pop-up update di dalam aplikasi

@@ -29,7 +29,6 @@ class _EditPageState extends State<EditPage> {
   ui.Image? image;
   Edit e = const Edit();
   final history = <Edit>[];
-  bool peek = false;
   bool saving = false;
   int? corner;
   final layers = <Sticker>[];
@@ -624,12 +623,10 @@ class _EditPageState extends State<EditPage> {
           child: Transform.scale(
             scale: cover(img),
             child: ColorFiltered(
-              colorFilter: peek
-                  ? const ColorFilter.mode(Color(0x00000000), BlendMode.dst)
-                  : ColorFilter.matrix(e.matrix),
+              colorFilter: ColorFilter.matrix(e.matrix),
               child: Transform.flip(
                 flipX: e.flip,
-                child: RotatedBox(quarterTurns: e.turns, child: RawImage(image: peek ? image : img, fit: BoxFit.fill)),
+                child: RotatedBox(quarterTurns: e.turns, child: RawImage(image: img, fit: BoxFit.fill)),
               ),
             ),
           ),
@@ -653,13 +650,11 @@ class _EditPageState extends State<EditPage> {
             );
           }
           final w = box.maxWidth / e.crop.width, h = box.maxHeight / e.crop.height;
-          final cut = ClipRect(
+          return overlay(box.biggest, ClipRect(
             child: Stack(children: [
               Positioned(left: -e.crop.left * w, top: -e.crop.top * h, width: w, height: h, child: picture(img)),
             ]),
-          );
-          // While held, text, stickers and drawings are hidden too.
-          return peek ? cut : overlay(box.biggest, cut);
+          ));
         }),
       ),
     );
@@ -925,11 +920,7 @@ class _EditPageState extends State<EditPage> {
                 else ...[
                   Expanded(
                     child: Stack(alignment: Alignment.bottomCenter, children: [
-                      Padding(padding: const EdgeInsets.all(12), child: GestureDetector(
-                        onLongPressStart: mode == 5 || mode == 2 ? null : (_) => setState(() => peek = true),
-                        onLongPressEnd: mode == 5 || mode == 2 ? null : (_) => setState(() => peek = false),
-                        child: preview(detailed ?? img),
-                      )),
+                      Padding(padding: const EdgeInsets.all(12), child: preview(detailed ?? img)),
                       if (mode == 0)
                         Container(
                           margin: const EdgeInsets.only(bottom: 20),

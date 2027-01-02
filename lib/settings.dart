@@ -242,7 +242,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ]),
           CupertinoListSection.insetGrouped(children: const [
-            CupertinoListTile(title: Text('Kala ꦏꦭ'), additionalInfo: Text('Versi 3.1')),
+            CupertinoListTile(title: Text('Kala ꦏꦭ'), additionalInfo: Text('Versi 3.2')),
           ]),
           const EmptyState(CupertinoIcons.lock_shield, 'Offline, tanpa akun dan iklan'),
         ]),
